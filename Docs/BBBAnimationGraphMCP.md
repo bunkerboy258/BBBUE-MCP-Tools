@@ -88,3 +88,9 @@
 普通攻击与死亡使用 `ActionElapsedFact` 直接采样原始秒数。`animation_graph.configure_fact_action_variants` 只接收 `asset_path` `variant_paths` `counts` 与 `blend_duration`。已移除时间锚点与 Hermite 重映射。`animation_finish.configure_fact_animation_finish` 同样移除 `crawl_attack_sample_pivots` 并让爬行攻击和死亡保持原速。玩法配置按相同的出生种子与动作编号选择接触秒数和恢复秒数。
 
 移动周期保存原动画长度。`PlaybackRate` 默认为 1 并限制在 0.8 到 1.2。普通移动按三种风格分别配置 PatrolSpeed WalkSpeed WalkerChaseWalkSpeed RunSpeed SprintSpeed 与 SlowWalkSampleSpeed 向量。可通过现有 `animation_finish.configure_speed_blend` 原位重建速度采样并刷新缓存。
+
+## 角色后坐力分层
+
+`animation.move_split_recoil_to_layers(main_path, base_path, dry_run=true)` 检查角色主图中已有的两段固定采样后坐力。正式应用将身体叠加迁入 `FullBody_SkeletalControls` 的枪口瞄准之前，并在角色主蓝图创建本地 `HeadPoseCorrection` 层，在前臂控制之后依次执行头部跟瞄和头部后坐力。
+
+先运行默认预检，确认两份资产与原节点标识，再以 `dry_run=false` 应用。调用需要原生 `BBBBlueprintEditorLibrary.create_local_animation_layer`。两份蓝图均编译通过后才保存。存在额外消费者、非预期资源读取或新层重名时拒绝迁移。

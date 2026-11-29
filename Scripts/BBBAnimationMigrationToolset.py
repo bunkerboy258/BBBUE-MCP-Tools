@@ -811,6 +811,21 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def move_split_recoil_to_layers(main_path: str, base_path: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * 迁移现有的身体后坐力和头部修正到动画层 保留姿势采样和处理顺序
+         * @param main_path	主动画蓝图
+         * @param base_path	共享骨骼控制蓝图
+         * @param dry_run	仅核对原始节点和连线 默认只读
+         * @return 图层路径和编译保存结果
+         */
+        """
+        import BBBRecoilAnimationTools
+        return json.dumps(BBBRecoilAnimationTools.move_split_recoil_to_layers(main_path, base_path, dry_run), ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def configure_split_body_recoil(main_path: str, animation_path: str, definition_path: str) -> str:
         """
         /**

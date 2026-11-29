@@ -572,6 +572,162 @@ def configure_continuous_body_recoil(base_path, main_path, animation_path, sourc
     return {"saved": True, "peakDistanceCm": 3.0, "sampleTime": 0.0, "nodes": [eval_node.get_path_name(), blend_node.get_path_name()]}
 
 
+def move_split_recoil_to_layers(main_path, base_path, dry_run):
+    """/** @param main_path 主动画蓝图 @param base_path 公共武器层 @param dry_run 只核对原链 @return 图层连线和编译保存结果 */"""
+    main, base = [unreal.load_asset(path) for path in (main_path, base_path)]
+    if main == base or not all(isinstance(asset, unreal.AnimBlueprint) for asset in (main, base)):
+        raise RuntimeError("需要不同的角色和基础动画蓝图")
+    if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
+        raise RuntimeError("PIE 期间禁止重构角色动画层")
+
+    api = unreal.BBBBlueprintEditorLibrary
+    find = unreal.BlueprintEditorLibrary.find_graph
+    main_graph = find(main, "AnimGraph")
+    weapon_graph = find(base, "FullBody_SkeletalControls")
+    head_layer_name = "HeadPoseCorrection"
+    if not main_graph or not weapon_graph or find(main, head_layer_name):
+        raise RuntimeError("要求已有主图和骨骼控制层 头部修正层尚未建立")
+
+    def snapshot(graph):
+        return json.loads(api.inspect_blueprint_graph_logical_snapshot(graph))["nodes"]
+
+    def node(rows, predicate, label):
+        return unreal.load_object(None, _unique(rows, predicate, label)["path"])
+
+    def source(target, pin_name, node_class=None):
+        pin = _unique(list(target.find_input_pin(pin_name).list_connected_pins()), lambda _: True, pin_name + "来源")
+        if node_class and pin.get_owning_node().get_class().get_name() != node_class:
+            raise RuntimeError(pin_name + "来源类型变化 预期 " + node_class)
+        return pin
+
+    def consumers(output, expected):
+        actual = {(pin.get_owning_node().get_path_name(), str(pin.get_pin_name())) for pin in output.list_connected_pins()}
+        named = {(owner.get_path_name(), pin_name) for owner, pin_name in expected}
+        if actual != named:
+            raise RuntimeError("后坐力输出仍被其他节点使用 " + output.get_owning_node().get_path_name())
+
+    main_nodes = snapshot(main_graph)
+    weapon_nodes = snapshot(weapon_graph)
+    skeletal = node(main_nodes, lambda row: row.get("animNodeProperties", {}).get("layer") == "FullBody_SkeletalControls",
+                    "主图武器控制调用")
+    weapon_aim = node(weapon_nodes, lambda row: row["nodeClass"].endswith(".AnimGraphNode_AimIK"), "枪口 AimIK")
+    weapon_input = source(weapon_aim, "ComponentPose", "AnimGraphNode_LocalToComponentSpace").get_owning_node()
+    weapon_pose = source(weapon_input, "LocalPose", "AnimGraphNode_LinkedInputPose")
+    body = source(skeletal, "InPose", "AnimGraphNode_ApplyAdditive").get_owning_node()
+    body_input = source(body, "Base", "AnimGraphNode_LinkedAnimLayer")
+    body_mask = source(body, "Additive", "AnimGraphNode_LayeredBoneBlend").get_owning_node()
+    head_aim = node(main_nodes, lambda row: row["nodeClass"].endswith(".AnimGraphNode_AimIK"), "头部 AimIK")
+    to_component = source(head_aim, "ComponentPose", "AnimGraphNode_LocalToComponentSpace").get_owning_node()
+    head_input = source(to_component, "LocalPose", "AnimGraphNode_ControlRig")
+    to_local = _unique(list(head_aim.find_output_pin("Pose").list_connected_pins()), lambda _: True, "头部转回局部").get_owning_node()
+    head = _unique(list(to_local.find_output_pin("Pose").list_connected_pins()), lambda _: True, "头部加法").get_owning_node()
+    head_output = _unique(list(head.find_output_pin("Pose").list_connected_pins()), lambda _: True, "头部下游")
+    head_mask = source(head, "Additive", "AnimGraphNode_LayeredBoneBlend").get_owning_node()
+    evaluator = source(body_mask, "BlendPoses_0", "AnimGraphNode_SequenceEvaluator").get_owning_node()
+    neutral = source(body_mask, "BasePose", "AnimGraphNode_IdentityPose").get_owning_node()
+    alpha = source(body, "Alpha", "K2Node_PropertyAccess").get_owning_node()
+    sequence = source(evaluator, "Sequence", "K2Node_PropertyAccess").get_owning_node()
+    target = source(head_aim, "AimTarget", "K2Node_PropertyAccess").get_owning_node()
+    head_alpha = source(head_aim, "Alpha", "K2Node_PropertyAccess").get_owning_node()
+    rows = {row["path"]: row for row in main_nodes}
+    for reader, method in ((alpha, "GetWeaponBackwardRecoilStrength"), (sequence, "GetWeaponRecoilAnimation"),
+                           (target, "GetAimTargetComponentSpace"), (head_alpha, "Get_HeadLookAlpha")):
+        if rows[reader.get_path_name()].get("propertyAccessPath") != [method]:
+            raise RuntimeError("后坐力或头部属性来源已变化 " + method)
+    if (head.get_class().get_name() != "AnimGraphNode_ApplyAdditive"
+        or to_local.get_class().get_name() != "AnimGraphNode_ComponentToLocalSpace"
+        or str(head_output.get_pin_name()) != "BlendPose_1"
+        or head_output.get_owning_node().get_class().get_name() != "AnimGraphNode_BlendListByBool"
+        or abs(float(evaluator.find_input_pin("ExplicitTime").get_pin_value())) > 0.000001):
+        raise RuntimeError("头部后坐力链或固定采样时间已变化")
+
+    consumers(evaluator.find_output_pin("Pose"), [(body_mask, "BlendPoses_0"), (head_mask, "BlendPoses_0")])
+    consumers(neutral.find_output_pin("Pose"), [(body_mask, "BasePose"), (head_mask, "BasePose")])
+    consumers(alpha.find_output_pin("Value"), [(body, "Alpha"), (head, "Alpha")])
+    consumers(body_mask.find_output_pin("Pose"), [(body, "Additive")])
+    consumers(body.find_output_pin("Pose"), [(skeletal, "InPose")])
+    consumers(head_mask.find_output_pin("Pose"), [(head, "Additive")])
+    consumers(target.find_output_pin("Value"), [(head_aim, "AimTarget")])
+    consumers(head_alpha.find_output_pin("Value"), [(head_aim, "Alpha")])
+    consumers(sequence.find_output_pin("Value"), [(evaluator, "Sequence")])
+    report = {"headLayer": head_layer_name, "bodyLayer": weapon_graph.get_path_name(),
+              "sourceNodes": [rows[value.get_path_name()]["guid"] for value in (body, head, head_aim)],
+              "dryRun": dry_run}
+    if dry_run:
+        return report
+    require_asset_write([main, base])
+
+    def copy_nodes(graph, placements):
+        guids = [rows[original.get_path_name()]["guid"] for original, _, _ in placements]
+        result = json.loads(api.copy_blueprint_graph_nodes(main_graph, graph, guids, {}, False))
+        if result.get("error") or len(result.get("created", [])) != len(placements):
+            raise RuntimeError("复制后坐力节点失败 " + str(result))
+        copies = {item["sourceGuid"].lower(): unreal.load_object(None, item["path"]) for item in result["created"]}
+        for (_, x, y), guid in zip(placements, guids):
+            copies[guid.lower()].set_node_pos(unreal.IntPoint(x, y))
+        return {original.get_path_name(): copies[guid.lower()] for (original, _, _), guid in zip(placements, guids)}
+
+    with unreal.ScopedEditorTransaction("后坐力分层并保留求解顺序"):
+        call = api.create_local_animation_layer(main_graph, head_layer_name, to_component.get_node_pos())
+        if not call:
+            raise RuntimeError("创建角色自己的头部修正层失败")
+        head_graph = find(main, head_layer_name)
+        head_rows = snapshot(head_graph)
+        root = node(head_rows, lambda row: row["nodeClass"].endswith(".AnimGraphNode_Root"), "头部层输出")
+        layer_input = source(root, "Result", "AnimGraphNode_LinkedInputPose")
+        root.set_node_pos(unreal.IntPoint(1472, 0))
+
+        for item, pin in ((body, "Base"), (skeletal, "InPose"), (head_mask, "BasePose"),
+                          (head_mask, "BlendPoses_0"), (head, "Alpha")):
+            item.find_input_pin(pin).break_pin_links()
+        start = weapon_input.get_node_pos()
+        x, y = start.x, start.y
+        body_nodes = copy_nodes(weapon_graph, [
+            (sequence, x - 1488, y + 420), (evaluator, x - 1120, y + 420), (neutral, x - 1120, y + 288),
+            (body_mask, x - 768, y + 288), (alpha, x - 768, y + 608), (body, x - 416, y),
+        ])
+        body_copy = body_nodes[body.get_path_name()]
+        weapon_input.find_input_pin("LocalPose").break_pin_links()
+        weapon_pose.get_owning_node().set_node_pos(unreal.IntPoint(x - 800, y))
+        _link(weapon_pose, body_copy.find_input_pin("Base"))
+        _link(body_copy.find_output_pin("Pose"), weapon_input.find_input_pin("LocalPose"))
+        _link(body_input, skeletal.find_input_pin("InPose"))
+
+        for item, pin in ((body_mask, "BasePose"), (body_mask, "BlendPoses_0"), (body, "Alpha"),
+                          (to_component, "LocalPose")):
+            item.find_input_pin(pin).break_pin_links()
+        head_output.break_pin_links()
+        _link(neutral.find_output_pin("Pose"), head_mask.find_input_pin("BasePose"))
+        _link(evaluator.find_output_pin("Pose"), head_mask.find_input_pin("BlendPoses_0"))
+        _link(alpha.find_output_pin("Value"), head.find_input_pin("Alpha"))
+        head_nodes = copy_nodes(head_graph, [
+            (to_component, 0, 0), (head_aim, 448, 0), (to_local, 832, 0), (target, 0, 176), (head_alpha, 0, 336),
+            (sequence, -480, 672), (evaluator, 0, 672), (neutral, 0, 528),
+            (head_mask, 448, 528), (alpha, 448, 848), (head, 1104, 0),
+        ])
+        root.find_input_pin("Result").break_pin_links()
+        _link(layer_input, head_nodes[to_component.get_path_name()].find_input_pin("LocalPose"))
+        _link(head_nodes[head.get_path_name()].find_output_pin("Pose"), root.find_input_pin("Result"))
+        _link(head_input, call.find_input_pin("InPose"))
+        _link(call.find_output_pin("Pose"), head_output)
+        unreal.BlueprintGraphEditor.get_graph_editor(main_graph).remove_nodes([
+            body, body_mask, sequence, evaluator, neutral, alpha,
+            to_component, head_aim, to_local, target, head_alpha, head_mask, head,
+        ])
+
+        for asset in (base, main):
+            unreal.BlueprintToolset.compile_blueprint(asset, warnings_as_errors=True)
+            if asset.get_editor_property("status") != unreal.BlueprintStatus.BS_UP_TO_DATE:
+                raise RuntimeError("后坐力重构编译失败 " + asset.get_path_name())
+
+    report["saved"] = []
+    for asset in (base, main):
+        if not unreal.EditorAssetLibrary.save_loaded_asset(asset, False):
+            raise RuntimeError("后坐力重构保存失败 已保存 " + str(report["saved"]))
+        report["saved"].append(asset.get_path_name())
+    return report
+
+
 def configure_split_body_recoil(main_path, animation_path, definition_path):
     """
     /**
