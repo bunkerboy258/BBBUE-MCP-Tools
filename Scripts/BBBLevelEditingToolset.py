@@ -1078,29 +1078,30 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         if unreal.EditorLevelLibrary.get_pie_worlds(False) or world is None \
                 or world.get_path_name().split('.', 1)[0] != expected_level:
             raise RuntimeError('需要匹配的非 PIE 编辑器世界')
-        if world.get_editor_property('world_partition') is None:
-            raise RuntimeError('当前关卡不是 World Partition')
         center = list(center)
         extent = list(extent)
         if bool(center) != bool(extent):
             raise RuntimeError('center 与 extent 必须同时提供或同时省略')
-        if center:
-            if len(center) != 3 or len(extent) != 3:
-                raise RuntimeError('center 与 extent 必须为三元数组')
-            if not all(type(v) in (int, float) and math.isfinite(v) for v in center + extent):
-                raise RuntimeError('center 与 extent 必须为有限数值')
-            if any(v < 0 for v in extent):
-                raise RuntimeError('extent 不可为负')
-            minimum = unreal.Vector(center[0] - extent[0], center[1] - extent[1], center[2] - extent[2])
-            maximum = unreal.Vector(center[0] + extent[0], center[1] + extent[1], center[2] + extent[2])
-            box = unreal.Box(minimum, maximum)
-            scope = 'box'
-        else:
-            box = unreal.WorldPartitionBlueprintLibrary.get_editor_world_bounds()
-            minimum = box.get_editor_property('min')
-            maximum = box.get_editor_property('max')
-            scope = 'editor_bounds'
-        ok, descs = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(box)
+        try:
+            if center:
+                if len(center) != 3 or len(extent) != 3:
+                    raise RuntimeError('center 与 extent 必须为三元数组')
+                if not all(type(v) in (int, float) and math.isfinite(v) for v in center + extent):
+                    raise RuntimeError('center 与 extent 必须为有限数值')
+                if any(v < 0 for v in extent):
+                    raise RuntimeError('extent 不可为负')
+                minimum = unreal.Vector(center[0] - extent[0], center[1] - extent[1], center[2] - extent[2])
+                maximum = unreal.Vector(center[0] + extent[0], center[1] + extent[1], center[2] + extent[2])
+                box = unreal.Box(minimum, maximum)
+                scope = 'box'
+            else:
+                box = unreal.WorldPartitionBlueprintLibrary.get_editor_world_bounds()
+                minimum = box.get_editor_property('min')
+                maximum = box.get_editor_property('max')
+                scope = 'editor_bounds'
+            ok, descs = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(box)
+        except Exception as error:
+            raise RuntimeError('当前关卡不是可用的 World Partition: ' + str(error)) from error
         if not ok:
             raise RuntimeError('读取相交 Actor 描述器失败')
         guids = [desc.get_editor_property('guid') for desc in descs]
