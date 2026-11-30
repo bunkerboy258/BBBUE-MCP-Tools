@@ -1078,7 +1078,7 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         if unreal.EditorLevelLibrary.get_pie_worlds(False) or world is None \
                 or world.get_path_name().split('.', 1)[0] != expected_level:
             raise RuntimeError('需要匹配的非 PIE 编辑器世界')
-        if world.get_world_partition() is None:
+        if world.get_editor_property('world_partition') is None:
             raise RuntimeError('当前关卡不是 World Partition')
         center = list(center)
         extent = list(extent)
