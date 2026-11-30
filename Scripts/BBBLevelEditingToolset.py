@@ -1096,15 +1096,31 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
                 scope = 'box'
             else:
                 box = unreal.WorldPartitionBlueprintLibrary.get_editor_world_bounds()
-                minimum = box.get_editor_property('min')
-                maximum = box.get_editor_property('max')
+                minimum = getattr(box, 'min', None) or box.get_editor_property('min')
+                maximum = getattr(box, 'max', None) or box.get_editor_property('max')
                 scope = 'editor_bounds'
-            ok, descs = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(box)
+            result = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(box)
+            if isinstance(result, (list, tuple)):
+                values = list(result)
+                if values and isinstance(values[0], bool):
+                    ok = values[0]
+                    descs = values[1] if len(values) > 1 else []
+                else:
+                    ok = True
+                    descs = values
+            else:
+                ok = True
+                descs = result
         except Exception as error:
             raise RuntimeError('当前关卡不是可用的 World Partition: ' + str(error)) from error
         if not ok:
             raise RuntimeError('读取相交 Actor 描述器失败')
-        guids = [desc.get_editor_property('guid') for desc in descs]
+        guids = []
+        for desc in descs:
+            guid = getattr(desc, 'guid', None)
+            if guid is None:
+                guid = desc.get_editor_property('guid')
+            guids.append(guid)
         if guids:
             unreal.WorldPartitionBlueprintLibrary.load_actors(guids)
         unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).editor_invalidate_viewports()
