@@ -13,15 +13,35 @@ MCP_INPUTS = {
         'draw_distance': {'type': 'number', 'minimum': 10000, 'maximum': 50000, 'default': 20000},
         'source_lod': {'type': 'integer', 'minimum': 1, 'maximum': 2, 'default': 2},
     },
-    'inspect_static_lighting': {'center': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3}, 'extent': {'type': 'array', 'items': {'type': 'number', 'minimum': 0}, 'minItems': 3, 'maxItems': 3}},
+    'inspect_static_lighting': {
+        'center': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3},
+        'extent': {'type': 'array', 'items': {'type': 'number', 'minimum': 0}, 'minItems': 3, 'maxItems': 3},
+    },
     'build_gpu_lightmass': {
-        'action': {'type': 'string', 'enum': ['start', 'status'], 'default': 'status'},
+        'action': {'type': 'string', 'enum': ['start', 'status', 'cancel'], 'default': 'status'},
         'gi_samples': {'type': 'integer', 'minimum': 32, 'maximum': 8192, 'default': 512},
         'shadow_samples': {'type': 'integer', 'minimum': 32, 'maximum': 8192, 'default': 128},
         'tile_pool_size': {'type': 'integer', 'minimum': 16, 'maximum': 128, 'default': 32},
         'workload_factor': {'type': 'integer', 'minimum': 1, 'maximum': 8, 'default': 2},
+        'volume_cell_size': {'type': 'integer', 'minimum': 100, 'maximum': 1000, 'default': 400},
+        'volume_quality': {'type': 'integer', 'minimum': 1, 'maximum': 8, 'default': 1},
     },
-    'build_static_lighting': {'action': {'type': 'string', 'enum': ['start', 'status', 'cancel'], 'default': 'status'}, 'quality': {'type': 'integer', 'minimum': 0, 'maximum': 3, 'default': 0}, 'actor_paths_json': {'type': 'array', 'items': {'type': 'string', 'minLength': 1}, 'uniqueItems': True, 'default': []}},
+    'build_static_lighting': {
+        'action': {'type': 'string', 'enum': ['start', 'status', 'cancel'], 'default': 'status'},
+        'quality': {'type': 'integer', 'minimum': 0, 'maximum': 3, 'default': 0},
+        'actor_paths_json': {'type': 'array', 'items': {'type': 'string', 'minLength': 1}, 'uniqueItems': True, 'default': []},
+    },
+    'trace_surfaces': {'traces_json': {
+        'type': 'array', 'minItems': 1, 'maxItems': 2048,
+        'items': {
+            'type': 'object', 'additionalProperties': False,
+            'properties': {
+                'start': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3},
+                'end': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3},
+            },
+            'required': ['start', 'end'],
+        },
+    }},
     'inspect_navigation_route': {'points_json': {
         'type': 'array', 'minItems': 2, 'maxItems': 256,
         'items': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3},
@@ -134,7 +154,6 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
             raise RuntimeError(result.get('error', '原生光照检查失败'))
         return json.dumps(result, ensure_ascii=False)
 
-
     @mcp_tool
     @staticmethod
     def build_static_lighting(expected_level: str, build_data_path: str, action: str = 'status', quality: int = 0,
@@ -184,7 +203,6 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
             register_activity('lighting:' + result['id'], status)
         return json.dumps(result, ensure_ascii=False)
 
-
     @mcp_tool
     @staticmethod
     def reuse_authored_lighting(expected_level: str, source_level: str, source_build_data_path: str,
@@ -213,9 +231,119 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def inspect_gpu_lightmass(expected_level: str) -> str:
+        """
+        /**
+         * 只读回报当前关卡 GPU 烘焙运行状态和原生百分比
+         * @param expected_level	明确的当前关卡包路径
+         * @return 原生状态 不将停止视为烘焙成功
+         */
+        """
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if world is None or world.get_path_name().split('.', 1)[0] != expected_level:
+            raise RuntimeError("GPU 状态查询关卡不匹配")
+        library = unreal.get_default_object(unreal.load_class(None, "/Script/Engine.SubsystemBlueprintLibrary"))
+        subsystem = library.call_method("GetWorldSubsystem", (world, unreal.GPULightmassSubsystem))
+        return json.dumps({'running': bool(subsystem.is_running()), 'percentage': int(subsystem.get_percentage()),
+                           'level': expected_level}, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def prepare_gpu_lightmass_scene(expected_level: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * 为当前项目关卡设置有界光照预算 仅修改关卡组件 不修改共享网格与植被类型
+         * @param expected_level	明确的当前项目关卡包路径
+         * @param dry_run	为真时仅回报计划
+         * @return 组件变更清单及纹素预算 不触发烘焙
+         */
+        """
+        import re
+        from BBBAssetWritePolicy import require_write_access
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if world is None or world.get_path_name().split('.', 1)[0] != expected_level or not expected_level.startswith('/Game/_Project/'):
+            raise RuntimeError("光照预算只允许当前项目关卡")
+        if unreal.EditorLevelLibrary.get_pie_worlds(False):
+            raise RuntimeError("PIE 期间禁止调整光照预算")
+        if not dry_run:
+            require_write_access(world)
+        rows = []
+        static_meshes = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+        for actor in actors:
+            if actor.get_level().get_path_name() != world.get_path_name() + ':PersistentLevel':
+                continue
+            if isinstance(actor, unreal.LandscapeProxy):
+                before = float(actor.get_editor_property('static_lighting_resolution'))
+                if not dry_run:
+                    actor.set_editor_property('static_lighting_resolution', 1.0)
+                rows.append({'actor': actor.get_path_name(), 'landscape_resolution_before': before, 'after': 1.0})
+            for component in actor.get_components_by_class(unreal.StaticMeshComponent):
+                mesh = component.get_editor_property('static_mesh')
+                if mesh is None or component.get_editor_property('mobility') == unreal.ComponentMobility.MOVABLE:
+                    continue
+                if not mesh.get_path_name().startswith('/Game/_ThirdParty/Environment/'):
+                    continue
+                name = mesh.get_name()
+                bounds = mesh.get_bounds()
+                size = max(bounds.box_extent.x, bounds.box_extent.y, bounds.box_extent.z) * 2
+                dense = bool(re.search(r'grass|weed|shrub|bush|fern|reed|ivy', name, re.I)) and 'prefab' not in name.lower()
+                debris = bool(re.search(r'debris|rubbish|trash|garbage|pebble', name, re.I)) and size < 300
+                volume = dense or debris
+                lods = int(mesh.get_num_lods())
+                minimum_lod = 0
+                if lods > 1 and re.search(r'prefab|debris|tree|spruce|pine|birch', name, re.I):
+                    minimum_lod = min(2, lods - 1)
+                if lods > 1 and re.search(r'house|balcon|stairs|windows', name, re.I):
+                    minimum_lod = 1
+                if not dry_run and minimum_lod:
+                    component.set_editor_property('override_min_lod', True)
+                    component.set_editor_property('min_lod', minimum_lod)
+                current = int(mesh.get_editor_property('light_map_resolution'))
+                if component.get_editor_property('override_light_map_res'):
+                    current = int(component.get_editor_property('overridden_light_map_res'))
+                cap = 64
+                if size > 300:
+                    cap = 128
+                if size > 800:
+                    cap = 256
+                if size > 1600 or re.search(r'house|building|gasstation|ground|road|wall', name, re.I):
+                    cap = 512
+                if re.search(r'tree|spruce|pine|birch', name, re.I):
+                    cap = 64
+                build_settings = static_meshes.get_lod_build_settings(mesh, 0)
+                minimum = int(build_settings.get_editor_property('min_lightmap_resolution'))
+                resolution = min(current, max(cap, minimum))
+                if re.search(r'prefab|debris', name, re.I):
+                    resolution = min(current, 128)
+                if re.search(r'house|balcon|stairs|windows', name, re.I):
+                    resolution = min(current, 256)
+                if not dry_run:
+                    if volume:
+                        component.set_editor_property('lightmap_type', unreal.LightmapType.FORCE_VOLUMETRIC)
+                        component.set_editor_property('cast_static_shadow', False)
+                    if not volume and resolution < current:
+                        component.set_editor_property('override_light_map_res', True)
+                        component.set_editor_property('overridden_light_map_res', resolution)
+                rows.append({'component': component.get_path_name(), 'mesh': mesh.get_path_name(), 'volume': volume,
+                             'resolution_before': current, 'resolution_after': resolution, 'uv_minimum': minimum, 'minimum_lod_after': minimum_lod})
+            if isinstance(actor, (unreal.PointLight, unreal.SpotLight, unreal.RectLight)):
+                for light in actor.get_components_by_class(unreal.LightComponent):
+                    if not dry_run:
+                        light.set_editor_property('cast_shadows', False)
+                    rows.append({'secondary_light': light.get_path_name(), 'cast_shadows_after': False})
+        result = {'level': expected_level, 'dry_run': dry_run, 'components': rows,
+                  'volumetric_components': sum(bool(row.get('volume')) for row in rows),
+                  'reduced_components': sum(row.get('resolution_before', 0) > row.get('resolution_after', 0) for row in rows)}
+        unreal.log('[BBBGpuLightmass] scene budget volume=' + str(result['volumetric_components']) + ' reduced=' + str(result['reduced_components']))
+        return json.dumps(result, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def build_gpu_lightmass(expected_level: str, build_data_path: str, action: str = 'status',
                             gi_samples: int = 512, shadow_samples: int = 128,
-                            tile_pool_size: int = 32, workload_factor: int = 2) -> str:
+                            tile_pool_size: int = 32, workload_factor: int = 2,
+                            volume_cell_size: int = 400, volume_quality: int = 1) -> str:
         """
         /**
          * 使用引擎 GPU Lightmass 整图烘焙 并登记实际运行状态
@@ -226,6 +354,8 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
          * @param shadow_samples	静止灯光阴影采样数
          * @param tile_pool_size	显存瓦片池边长
          * @param workload_factor	关闭实时视口后的工作负载倍率
+         * @param volume_cell_size	体积光照格子厘米
+         * @param volume_quality	体积光照采样倍率
          * @return 原生运行状态与进度 停止不单独证明结果成功
          */
         """
@@ -235,7 +365,7 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
         if world is None or world.get_path_name().split('.', 1)[0] != expected_level:
             raise RuntimeError("当前关卡与 GPU 烘焙目标不匹配")
-        if build_data_path != expected_level + '_BuiltData' or action not in ('start', 'status'):
+        if build_data_path != expected_level + '_BuiltData' or action not in ('start', 'status', 'cancel'):
             raise RuntimeError("GPU 烘焙动作或独立构建数据路径无效")
         if not hasattr(unreal, 'GPULightmassSubsystem'):
             raise RuntimeError("未启用 GPU Lightmass 插件 需要启用后重启编辑器")
@@ -244,21 +374,38 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         if subsystem is None:
             raise RuntimeError("当前世界没有 GPU Lightmass 子系统")
 
+        last_percent = [-1]
+        finished_volume = [False]
+
         def status():
             running = bool(subsystem.is_running())
             percent = int(subsystem.get_percentage())
+            if not running and not finished_volume[0]:
+                volume = json.loads(str(unreal.BBBStaticLightingEditorLibrary.preserve_gpu_volume_lighting(world, 'restore')))
+                if not volume.get('success'):
+                    raise RuntimeError(volume.get('error', '体积光照恢复失败'))
+                finished_volume[0] = True
+            if percent != last_percent[0]:
+                unreal.log('[BBBGpuLightmass] progress=' + str(percent) + ' running=' + str(running))
+                last_percent[0] = percent
             return {'status': 'running' if running else 'completed', 'running': running,
                     'percentage': percent, 'backend': 'GPU Lightmass',
                     'result_requires_completion_log': True, 'level': expected_level}
 
         if action == 'status':
+            finished_volume[0] = True
             return json.dumps(status(), ensure_ascii=False)
         require_write_access(world)
         require_write_access(build_data_path)
+        if action == 'cancel':
+            finished_volume[0] = True
+            subsystem.stop()
+            return json.dumps(status(), ensure_ascii=False)
         if subsystem.is_running() or unreal.EditorLevelLibrary.get_pie_worlds(False):
             raise RuntimeError("GPU 烘焙已运行或当前处于 PIE")
         for value, lower, upper in ((gi_samples, 32, 8192), (shadow_samples, 32, 8192),
-                                    (tile_pool_size, 16, 128), (workload_factor, 1, 8)):
+                                    (tile_pool_size, 16, 128), (workload_factor, 1, 8),
+                                    (volume_cell_size, 100, 1000), (volume_quality, 1, 8)):
             if type(value) is not int or not lower <= value <= upper:
                 raise RuntimeError("GPU 烘焙参数越界")
         settings = subsystem.get_settings()
@@ -269,10 +416,13 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
                   'use_irradiance_caching': False, 'use_first_bounce_ray_guiding': False,
                   'compress_lightmaps': True,
                   'denoising_options': unreal.GPULightmassDenoisingOptions.ON_COMPLETION,
-                  'volumetric_lightmap_quality_multiplier': 2,
-                  'volumetric_lightmap_detail_cell_size': 200}
+                  'volumetric_lightmap_quality_multiplier': volume_quality,
+                  'volumetric_lightmap_detail_cell_size': volume_cell_size}
         for name, value in values.items():
             settings.set_editor_property(name, value)
+        volume = json.loads(str(unreal.BBBStaticLightingEditorLibrary.preserve_gpu_volume_lighting(world, 'capture')))
+        if not volume.get('success'):
+            raise RuntimeError(volume.get('error', '缺少有效体积光照'))
         subsystem.set_realtime(False)
         subsystem.launch()
         result = status()
@@ -753,6 +903,53 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def trace_surfaces(expected_level: str, traces_json: str) -> str:
+        """
+        /**
+         * 在明确的编辑器世界批量读取 Visibility 复杂碰撞射线 不绘图或修改地图
+         * @param expected_level	当前编辑器关卡包路径
+         * @param traces_json	一至二千零四十八条 start end 世界坐标厘米三元数组
+         * @return 按输入顺序返回阻挡命中位置 表面法线 距离 无命中为 null
+         */
+        """
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if world is None or unreal.EditorLevelLibrary.get_pie_worlds(False) or world.get_path_name().split('.', 1)[0] != expected_level:
+            raise RuntimeError("需要匹配的非 PIE 编辑器世界")
+        traces = json.loads(traces_json)
+        if not isinstance(traces, list) or not 1 <= len(traces) <= 2048:
+            raise RuntimeError("批量射线需要一至二千零四十八条")
+        for index, trace in enumerate(traces):
+            if not isinstance(trace, dict) or set(trace) != {'start', 'end'}:
+                raise RuntimeError("射线必须明确 start 与 end " + str(index))
+            for point in (trace['start'], trace['end']):
+                if not isinstance(point, list) or len(point) != 3 or not all(type(v) in (int, float) and math.isfinite(v) for v in point):
+                    raise RuntimeError("射线端点必须为三个有限厘米数值 " + str(index))
+            if trace['start'] == trace['end']:
+                raise RuntimeError("射线起终点不能重合 " + str(index))
+        hits = []
+        for trace in traces:
+            hit = unreal.SystemLibrary.line_trace_single(
+                world, unreal.Vector(*trace['start']), unreal.Vector(*trace['end']),
+                unreal.TraceTypeQuery.ECC_VISIBILITY, True, [], unreal.DrawDebugTrace.NONE, True)
+            if hit is None:
+                hits.append(None)
+                continue
+            fields = hit.to_tuple()
+            if len(fields) != 18:
+                unreal.log_error("[BBBLevelTrace]UE 命中结构字段数量异常 " + str(len(fields)))
+                raise RuntimeError("UE 命中结构字段数量不匹配")
+            if not fields[0]:
+                hits.append(None)
+                continue
+            point = fields[5]
+            normal = fields[7]
+            hits.append({'blocking_hit': True, 'location': [float(point.x), float(point.y), float(point.z)],
+                         'normal': [float(normal.x), float(normal.y), float(normal.z)], 'distance': float(fields[3])})
+        return json.dumps({'world': world.get_path_name(), 'trace_count': len(traces), 'hits': hits},
+                          ensure_ascii=False, allow_nan=False)
+
+    @mcp_tool
+    @staticmethod
     def refresh_navigation_bounds(expected_level: str, volume_paths: list[str]) -> str:
         """
         /**
@@ -866,8 +1063,8 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def load_world_partition_actors(expected_level: str, center: list[float] = None,
-                                    extent: list[float] = None) -> str:
+    def load_world_partition_actors(expected_level: str, center: list[float] = [],
+                                    extent: list[float] = []) -> str:
         """
         /**
          * 按包围盒或整图编辑器边界加载当前 World Partition 关卡的 Actor 描述器到编辑器世界
@@ -883,8 +1080,8 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
             raise RuntimeError('需要匹配的非 PIE 编辑器世界')
         if world.get_world_partition() is None:
             raise RuntimeError('当前关卡不是 World Partition')
-        center = [] if center is None else list(center)
-        extent = [] if extent is None else list(extent)
+        center = list(center)
+        extent = list(extent)
         if bool(center) != bool(extent):
             raise RuntimeError('center 与 extent 必须同时提供或同时省略')
         if center:
