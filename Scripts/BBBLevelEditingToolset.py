@@ -42,6 +42,10 @@ MCP_INPUTS = {
             'shapePreservation': {'type': 'string', 'enum': ['None', 'PreserveArea', 'Voxelize']},
         },
     }},
+    'load_world_partition_actors': {
+        'center': {'type': 'array', 'items': {'type': 'number'}, 'minItems': 3, 'maxItems': 3, 'default': []},
+        'extent': {'type': 'array', 'items': {'type': 'number', 'minimum': 0}, 'minItems': 3, 'maxItems': 3, 'default': []},
+    },
 }
 
 
@@ -859,6 +863,61 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
                            'context': context_actor_path or 'world_default', 'nav_data': nav_data,
                            'all_segments_valid': passed, 'length_m': sum(s['length_m'] for s in segments),
                            'segments': segments}, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def load_world_partition_actors(expected_level: str, center: list[float] = None,
+                                    extent: list[float] = None) -> str:
+        """
+        /**
+         * 按包围盒或整图编辑器边界加载当前 World Partition 关卡的 Actor 描述器到编辑器世界
+         * @param expected_level\t当前编辑器关卡包路径
+         * @param center\t包围盒中心厘米 与 extent 同时为空时使用整图编辑器边界
+         * @param extent\t包围盒半尺寸厘米 与 center 成对提供
+         * @return 实际加载范围与描述器数量 不保存关卡
+         */
+        """
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if unreal.EditorLevelLibrary.get_pie_worlds(False) or world is None \
+                or world.get_path_name().split('.', 1)[0] != expected_level:
+            raise RuntimeError('需要匹配的非 PIE 编辑器世界')
+        if world.get_world_partition() is None:
+            raise RuntimeError('当前关卡不是 World Partition')
+        center = [] if center is None else list(center)
+        extent = [] if extent is None else list(extent)
+        if bool(center) != bool(extent):
+            raise RuntimeError('center 与 extent 必须同时提供或同时省略')
+        if center:
+            if len(center) != 3 or len(extent) != 3:
+                raise RuntimeError('center 与 extent 必须为三元数组')
+            if not all(type(v) in (int, float) and math.isfinite(v) for v in center + extent):
+                raise RuntimeError('center 与 extent 必须为有限数值')
+            if any(v < 0 for v in extent):
+                raise RuntimeError('extent 不可为负')
+            minimum = unreal.Vector(center[0] - extent[0], center[1] - extent[1], center[2] - extent[2])
+            maximum = unreal.Vector(center[0] + extent[0], center[1] + extent[1], center[2] + extent[2])
+            box = unreal.Box(minimum, maximum)
+            scope = 'box'
+        else:
+            box = unreal.WorldPartitionBlueprintLibrary.get_editor_world_bounds()
+            minimum = box.get_editor_property('min')
+            maximum = box.get_editor_property('max')
+            scope = 'editor_bounds'
+        ok, descs = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(box)
+        if not ok:
+            raise RuntimeError('读取相交 Actor 描述器失败')
+        guids = [desc.get_editor_property('guid') for desc in descs]
+        if guids:
+            unreal.WorldPartitionBlueprintLibrary.load_actors(guids)
+        unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).editor_invalidate_viewports()
+        return json.dumps({
+            'level': expected_level,
+            'scope': scope,
+            'box_min': [minimum.x, minimum.y, minimum.z],
+            'box_max': [maximum.x, maximum.y, maximum.z],
+            'desc_count': len(guids),
+            'loaded': len(guids) > 0,
+        }, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod

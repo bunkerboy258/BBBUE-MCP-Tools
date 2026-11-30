@@ -1,5 +1,9 @@
 # BBB 关卡编辑 MCP
 
+## World Partition 编辑器加载
+
+`level.load_world_partition_actors(expected_level, center=[], extent=[])` 在明确的当前非 PIE World Partition 关卡中，按包围盒加载 Actor 描述器到编辑器世界。`center` 与 `extent` 同时省略时使用 `WorldPartitionBlueprintLibrary.get_editor_world_bounds()` 整图边界；成对提供时单位为厘米半尺寸包围盒。工具调用原生 `get_intersecting_actor_descs` 与 `load_actors`，刷新视口，不保存关卡、不签出、不修改磁盘资产。返回 `scope`、`box_min`/`box_max`、`desc_count` 与 `loaded`。非分区关卡或关卡不匹配时拒绝。新增契约需正常关闭宿主、重启常驻服务后再启动前台宿主。
+
 ## 单个演员的持久放置
 
 `level.place_actor_from_class(asset_path, class_path, label, location, rotation)` 只在明确指定且当前已打开的关卡中创建一个原生类或蓝图生成类的演员。`asset_path` 为关卡包路径 同时作为网关写入与保存范围。位置单位为厘米 旋转依次为俯仰 偏航 滚转角度。
