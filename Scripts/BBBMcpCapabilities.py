@@ -695,6 +695,12 @@ def write_scope(contract, arguments, access=None, world=None):
     return targets, scoped
 
 
+@lru_cache(maxsize=1)
+def _public_entries():
+    from MCP.mcp_task_gateway import public_tools
+    return {entry["name"]: entry for entry in public_tools()}
+
+
 class ToolCatalog:
     """/** 注册工具的唯一精简契约目录 */"""
 
@@ -752,7 +758,7 @@ class ToolCatalog:
 
     def find(self, query, limit=3):
         """/** @param query 目标关键字 @param limit 结果上限 @return 候选工具 */"""
-        if query.strip() in self.tools:
+        if query.strip() in self.tools or query.strip() in _public_entries():
             return [self.describe(query.strip())]
         if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*\d[A-Za-z0-9_]*", query.strip()) and "asset.find_assets" in self.tools:
             result = self.describe("asset.find_assets")
@@ -766,7 +772,7 @@ class ToolCatalog:
             result["arguments"] = {"action": "shutdown_host"}
             result["call"] = {"tool": "control_task", "arguments": result["arguments"]}
             return [result]
-        if normalized == "inspect_tasks" or any(word in normalized for word in ("干员", "会话占用", "operator", "session occupancy")):
+        if any(word in normalized for word in ("干员", "会话占用", "operator", "session occupancy")):
             result = self.describe("inspect_tasks")
             result["arguments"] = {"operators": True}
             result["call"] = {"tool": "inspect_tasks", "arguments": {"operators": True}}
@@ -863,11 +869,10 @@ class ToolCatalog:
 
     def describe(self, identity):
         """/** @param identity 工具 ID @return 单工具契约 */"""
-        if identity in {"inspect_tasks", "control_task"}:
-            from MCP.mcp_task_gateway import public_tools
-            entry = next(item for item in public_tools() if item["name"] == identity)
-            return {"id": identity, "summary": entry["description"], "parameters": entry["inputSchema"],
-                "access": "read" if identity == "inspect_tasks" else "write", "world": "any", "completion": "observed", "direct": True}
+        entry = _public_entries().get(identity)
+        if entry is not None:
+            return {"id": identity, "summary": entry["description"], "parameters": copy.deepcopy(entry["inputSchema"]),
+                "access": "read" if identity in {"find_tools", "describe_tool", "inspect_tasks"} else "write", "world": "any", "completion": "observed", "direct": True}
         item = self.tools[identity]
         result = {key: item[key] for key in ("id", "summary", "parameters", "access", "world")}
         result.update({key: item[key] for key in ("scope", "completion", "version")})

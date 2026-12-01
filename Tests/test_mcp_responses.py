@@ -204,6 +204,30 @@ class ResponseHttpTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(2)
 
+    def test_public_names_resolve_to_direct_contracts(self):
+        for entry in public_tools():
+            with self.subTest(name=entry["name"]):
+                matches = self.client.find_tools(entry["name"])
+                self.assertEqual([item["id"] for item in matches], [entry["name"]])
+                self.assertTrue(matches[0]["direct"])
+                self.assertEqual(matches[0]["parameters"], entry["inputSchema"])
+
+    def test_dialog_failure_identifies_each_missing_argument(self):
+        for supplied, missing in (({}, ["dialog", "button"]), ({"dialog": "id"}, ["button"]), ({"button": "id"}, ["dialog"])):
+            with self.assertRaises(McpBusinessError) as raised:
+                self.client.request("control_task", {"action": "respond_dialog", **supplied})
+            self.assertEqual([need["path"] for need in raised.exception.value["needs"]], ["/arguments/" + key for key in missing])
+
+    def test_later_argument_error_retains_its_contract_lookup(self):
+        schema = {"type": "object", "properties": {str(i): {"type": "integer"} for i in range(200)}}
+        contract = self.catalog.tools["test.write"]["parameters"]
+        contract["properties"]["settings"] = schema
+        with self.assertRaises(McpBusinessError) as raised:
+            self.client.submit_batch([operation("write", asset=1, settings=False)])
+        value = raised.exception.value
+        self.assertEqual(len(value["needs"]), 2)
+        self.assertEqual(value["next"], {"tool": "describe_tool", "arguments": {"tool": "test.write"}})
+
     def test_first_discovery_contract_populates_cache_without_more_requests(self):
         """/** @return 发现后参数查询复用同版契约 */"""
         item = self.client.find_tools("test.write")[0]

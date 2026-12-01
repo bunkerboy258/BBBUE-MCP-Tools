@@ -609,8 +609,10 @@ class TaskGateway:
                 raise ValueError("TOOL_UNKNOWN")
             validate_arguments(arguments, self.tools[name]["inputSchema"])
             if name == "control_task":
-                if arguments["action"] == "respond_dialog" and (not arguments.get("dialog") or not arguments.get("button")):
-                    raise ValueError("/arguments/dialog: dialog and button required")
+                if arguments["action"] == "respond_dialog":
+                    issues = ["/arguments/" + field + ": required" for field in ("dialog", "button") if not arguments.get(field)]
+                    if issues:
+                        raise ArgumentValidationError(issues)
                 required = {"cancel": "batch", "close": "batch", "recover": "batch", "cancel_blocker": "batch", "pause_operator": "operator", "resume_operator": "operator", "terminate_host": "host"}.get(arguments["action"])
                 if required is not None and not arguments.get(required):
                     raise ValueError("/arguments/" + required + ": required")
@@ -668,6 +670,7 @@ class TaskGateway:
             value = failures[0]
             value["needs"] = [need for failure in failures for need in failure.get("needs", [])]
             value["issue_count"] = len(value["needs"])
+            value["next"] = next((failure["next"] for failure in failures if failure.get("next")), None)
             return value
         details = str(details)
         target = parameters.get("name", "initialize")
