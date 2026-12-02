@@ -2611,7 +2611,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
     @staticmethod
     def resave_assets(asset_paths: list[str]) -> str:
         """校验精确资产路径与可编辑状态后强制重存指定资产"""
-        from BBBAssetWritePolicy import require_asset_write
+        from BBBAssetWritePolicy import external_actor_package, require_asset_write
 
         if not asset_paths or len(set(asset_paths)) != len(asset_paths):
             raise RuntimeError("必须提供非空且不重复的精确资产路径")
@@ -2621,7 +2621,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             if not path.startswith("/Game/") or "." in path:
                 raise RuntimeError("必须提供 Game 下不带对象后缀的包路径")
             object_path = path + "." + path.rsplit("/", 1)[-1]
-            asset = unreal.EditorAssetLibrary.load_asset(object_path)
+            asset = external_actor_package(path) or unreal.EditorAssetLibrary.load_asset(object_path)
             if asset is None:
                 raise RuntimeError("无法加载精确资产: " + object_path)
             assets.append(asset)
@@ -2632,7 +2632,11 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         for asset in assets:
             asset_path = asset.get_path_name()
             try:
-                if not unreal.EditorAssetLibrary.save_asset(asset_path, only_if_is_dirty=False):
+                if isinstance(asset, unreal.Package):
+                    success = unreal.EditorLoadingAndSavingUtils.save_packages([asset], False)
+                else:
+                    success = unreal.EditorAssetLibrary.save_asset(asset_path, only_if_is_dirty=False)
+                if not success:
                     raise RuntimeError("ASSET_SAVE_FAILED")
                 saved.append(asset.get_outermost().get_name())
             except Exception as error:

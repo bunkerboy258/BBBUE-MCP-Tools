@@ -21,3 +21,7 @@
 `delete_asset_redirectors` 加载明确包后核对全部已加载对象. 蓝图骨架类及其默认对象可能不是注册资产 仍须与主资产重定向器一起交给原生删除入口. 包内出现普通对象时拒绝删除. 删除后同时核验旧文件 注册表与脏包状态.
 
 `delete_asset_redirectors` 保持原有签出和无引用预检. 原生删除入口现在使用 `DeleteRedirectorPackages`, 在引擎删除对象前保留原始包. 引擎可能将重定向对象移到临时包, 若只从删除后的对象收集包, 会出现注册表对象已删除但磁盘文件仍在的情况. 新入口随后对原始包执行引擎正常空包清理, 不直接删除目标文件, 不以对象删除返回值冒充磁盘删除成功. 调用方继续核验文件和注册表均消失.
+
+## 外部 Actor 的逐包保存
+
+向 `object.set_properties` 传入外部包与实际 Actor 或组件的完整对象路径。批次收尾按 `/Game/__ExternalActors__/...` 读取准确的 Package，调用引擎的 SavePackages 只保存该包。可以用 `editor.inspect_asset_properties` 查询包身份，并用对象完整路径回读属性。

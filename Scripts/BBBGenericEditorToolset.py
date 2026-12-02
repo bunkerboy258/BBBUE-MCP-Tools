@@ -3212,7 +3212,8 @@ class BBBGenericEditorToolset(unreal.ToolsetDefinition):
             if not asset_path:
                 raise RuntimeError("资产路径不能包含空值")
 
-            asset = unreal.load_object(None, asset_path)
+            from BBBAssetWritePolicy import external_actor_package
+            asset = external_actor_package(asset_path) or unreal.load_object(None, asset_path)
             if asset is None:
                 raise RuntimeError("对象不存在: {}".format(asset_path))
 
