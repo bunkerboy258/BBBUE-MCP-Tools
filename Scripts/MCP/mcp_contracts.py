@@ -55,7 +55,7 @@ TOOL_POLICIES = {
     'level.build_gpu_lightmass': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['expected_level', 'build_data_path']}, 'completion': 'activity'},
     'level.build_static_lighting': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['expected_level', 'build_data_path']}, 'completion': 'activity'},
     'level.inspect_level_build': {'access': 'read', 'world': 'editor', 'scope': {'fields': ['expected_level']}, 'completion': 'observed'},
-    'level.restore_tunnel_overhead': {'world': 'editor', 'scope': {'fields': ['expected_level']}},
+    'level.edit_tunnel_visibility': {'world': 'editor', 'scope': {'fields': ['expected_level']}},
     'level.restore_foliage_instances': {'world': 'editor', 'scope': {'fields': ['expected_level']}},
     'level.build_hlod_cluster': {'world': 'editor', 'scope': {'fields': ['expected_level']}},
     'level.build_texture_streaming_data': {'world': 'editor', 'scope': {'fields': ['expected_level']}},

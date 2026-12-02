@@ -75,10 +75,10 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def restore_tunnel_overhead(expected_level: str, proxy_path: str, spline_path: str, edit_layer: str,
+    def edit_tunnel_visibility(expected_level: str, proxy_path: str, spline_path: str, edit_layer: str,
                                 start_cm: float, end_cm: float, half_width_cm: float,
-                                clearance_cm: float, dry_run: bool = True) -> str:
-        """仅恢复明确地形编辑层内高于道路净空的洞口遮罩 保留车道高度及侧壁"""
+                                clearance_cm: float, restore_overhead: bool, below_road_cm: float = 0, dry_run: bool = True) -> str:
+        """按道路净空恢复上方地形可见性或清除进入通行区的地形表面"""
         from BBBAssetWritePolicy import require_write_access
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
         if not world or world.get_path_name().split('.', 1)[0] != expected_level:
@@ -95,7 +95,7 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         if not dry_run:
             require_write_access(proxy)
         result = json.loads(unreal.BBBSceneGeometryEditorLibrary.paint_landscape_tunnel_openings(
-            proxy, spline, edit_layer, start_cm, end_cm, half_width_cm, 0, clearance_cm, dry_run, True))
+            proxy, spline, edit_layer, start_cm, end_cm, half_width_cm, below_road_cm, clearance_cm, dry_run, restore_overhead))
         if not result.get('success'):
             raise RuntimeError(result.get('error', '地形编辑失败'))
         return json.dumps(result, ensure_ascii=False)
@@ -1006,18 +1006,24 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def trace_surfaces(expected_level: str, traces_json: str) -> str:
+    def trace_surfaces(expected_level: str, traces_json: str, play_world: bool = False) -> str:
         """
         /**
-         * 在明确的编辑器世界批量读取 Visibility 复杂碰撞射线 不绘图或修改地图
+         * 在明确的编辑器或游戏世界批量读取 Visibility 复杂碰撞射线 不绘图或修改地图
          * @param expected_level	当前编辑器关卡包路径
          * @param traces_json	一至二千零四十八条 start end 世界坐标厘米三元数组
-         * @return 按输入顺序返回阻挡命中位置 表面法线 距离 无命中为 null
+         * @return 按输入顺序返回阻挡命中位置 表面法线 距离和实际演员组件 无命中为 null
          */
         """
-        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-        if world is None or unreal.EditorLevelLibrary.get_pie_worlds(False) or world.get_path_name().split('.', 1)[0] != expected_level:
-            raise RuntimeError("需要匹配的非 PIE 编辑器世界")
+        import re
+        subsystem = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+        world = subsystem.get_game_world() if play_world else subsystem.get_editor_world()
+        package = world.get_path_name().split('.', 1)[0] if world else ''
+        if play_world:
+            directory, name = package.rsplit('/', 1) if '/' in package else ('', package)
+            package = directory + '/' + re.sub(r'^UEDPIE_\d+_', '', name)
+        if package != expected_level or (not play_world and subsystem.get_game_world() is not None):
+            raise RuntimeError("需要与目标关卡匹配的指定世界")
         traces = json.loads(traces_json)
         if not isinstance(traces, list) or not 1 <= len(traces) <= 2048:
             raise RuntimeError("批量射线需要一至二千零四十八条")
@@ -1046,7 +1052,11 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
                 continue
             point = fields[5]
             normal = fields[7]
-            hits.append({'blocking_hit': True, 'location': [float(point.x), float(point.y), float(point.z)],
+            actor, component = fields[9], fields[10]
+            hits.append({'actor': actor.get_path_name() if actor else None,
+                         'actor_label': actor.get_actor_label() if actor else None,
+                         'component': component.get_name() if component else None,
+                         'blocking_hit': True, 'location': [float(point.x), float(point.y), float(point.z)],
                          'normal': [float(normal.x), float(normal.y), float(normal.z)], 'distance': float(fields[3])})
         return json.dumps({'world': world.get_path_name(), 'trace_count': len(traces), 'hits': hits},
                           ensure_ascii=False, allow_nan=False)
