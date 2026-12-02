@@ -24,4 +24,4 @@
 
 ## 外部 Actor 的逐包保存
 
-向 `object.set_properties` 传入外部包与实际 Actor 或组件的完整对象路径。批次收尾按 `/Game/__ExternalActors__/...` 读取准确的 Package，调用引擎的 SavePackages 只保存该包。可以用 `editor.inspect_asset_properties` 查询包身份，并用对象完整路径回读属性。
+向 `object.set_properties` 传入外部包与实际 Actor 或组件的完整对象路径。批次收尾按 `/Game/__ExternalActors__/...` 读取准确的 Package，调用引擎的 SavePackages 只保存该包。可以用 `editor.inspect_asset_properties` 查询包身份，并用对象完整路径回读属性。世界大纲文件夹使用 `/Game/__ExternalObjects__/` 外部包，与 `/Game/__ExternalActors__/` 使用同一逐包保存流程。

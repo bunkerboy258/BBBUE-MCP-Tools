@@ -22,14 +22,14 @@ def _package_path(value):
     return package
 
 
-def external_actor_package(path):
-    """读取精确的外部 Actor 包，保留引擎分配的包名。对象路径由普通对象加载流程处理。"""
-    if not path.startswith('/Game/__ExternalActors__/') or '.' in path:
+def world_external_package(path):
+    """读取外部 Actor 及其文件夹等外部对象的准确包名。对象路径由普通对象加载流程处理。"""
+    if not path.startswith(('/Game/__ExternalActors__/', '/Game/__ExternalObjects__/')) or '.' in path:
         return None
     _package_path(path)
     package = unreal.load_package(path)
     if not isinstance(package, unreal.Package) or package.get_path_name() != path:
-        raise RuntimeError('无法核验外部 Actor 包: ' + path)
+        raise RuntimeError('无法核验世界外部包: ' + path)
     return package
 
 

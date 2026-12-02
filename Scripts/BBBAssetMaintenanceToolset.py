@@ -263,7 +263,7 @@ def _external_package_path(value, root_name):
     return path
 
 
-def _external_actor_package_path(value):
+def _world_external_package_path(value):
     """
     /**
      * 校验一个精确的 World Partition 外部 Actor 包路径
@@ -973,7 +973,7 @@ def _permit_external_actor_move_references(report):
     for blocker in report["blockers"]:
         package = blocker.get("package", "")
         if package.startswith("/Game/__ExternalActors__/") and blocker.get("reason") == "存在项目外或关卡外部数据引用者 需专用迁移":
-            permitted.append(_external_actor_package_path(package))
+            permitted.append(_world_external_package_path(package))
             continue
         blockers.append(blocker)
     report["external_actor_referencers"] = sorted(set(permitted))
@@ -1235,7 +1235,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def delete_ownerless_external_actor_packages(package_paths: list[str], backup_directory: str, dry_run: bool = True) -> str:
+    def delete_ownerless_world_external_packages(package_paths: list[str], backup_directory: str, dry_run: bool = True) -> str:
         """
         /**
          * 备份后原生清理所属关卡缺失且没有组外引用的外部 Actor 历史文件
@@ -1245,7 +1245,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
          * @return 原件哈希 原生删除结果和剩余文件
          */
         """
-        return _delete_ownerless_external_packages(package_paths, backup_directory, dry_run, _external_actor_package_path)
+        return _delete_ownerless_external_packages(package_paths, backup_directory, dry_run, _world_external_package_path)
 
     @mcp_tool
     @staticmethod
@@ -1283,7 +1283,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def inspect_external_actor_package_metadata(package_paths: list[str]) -> str:
+    def inspect_world_external_package_metadata(package_paths: list[str]) -> str:
         """
         /**
          * 只读核对外部 Actor 包注册信息与引用 不加载缺失所属关卡的对象
@@ -1296,7 +1296,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         registry = _move_registry()
         rows = []
         for requested in package_paths:
-            path = _external_actor_package_path(requested)
+            path = _world_external_package_path(requested)
             records = [{"object": path + "." + str(record.asset_name), "class_path": _move_class_path(record.asset_class_path)} for record in registry.get_assets_by_package_name(path)]
             rows.append({"package": path, "records": records, "referencers": _move_referencers(registry, path)})
         report = {"read_only": True, "packages": rows}
@@ -1305,7 +1305,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def inspect_external_actor_packages(package_paths: list[str]) -> str:
+    def inspect_world_external_packages(package_paths: list[str]) -> str:
         """
         /**
          * 读取明确外部 Actor 的实际身份与父级连接 不保存或修改包
@@ -1320,7 +1320,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         registry = _move_registry()
         rows = []
         for requested in package_paths:
-            path = _external_actor_package_path(requested)
+            path = _world_external_package_path(requested)
             records = list(registry.get_assets_by_package_name(path))
             actors = []
             for record in records:
@@ -1593,7 +1593,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         packages = []
         for path in asset_paths:
             if path.startswith("/Game/__ExternalActors__/"):
-                packages.append(_external_actor_package_path(path))
+                packages.append(_world_external_package_path(path))
                 continue
 
             if path.startswith("/Game/__ExternalObjects__/"):
@@ -2209,7 +2209,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
                     targets.add(generated_target)
                     targets.add(default_target)
             references.update(_move_referencers(registry, path))
-        selected = [_external_actor_package_path(path) for path in referencer_paths]
+        selected = [_world_external_package_path(path) for path in referencer_paths]
         _require_external_actor_world_owners(registry, selected)
         if not set(selected).issubset(references):
             raise RuntimeError("本批包含不是当前重定向器引用者的外部 Actor 包")
@@ -2611,7 +2611,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
     @staticmethod
     def resave_assets(asset_paths: list[str]) -> str:
         """校验精确资产路径与可编辑状态后强制重存指定资产"""
-        from BBBAssetWritePolicy import external_actor_package, require_asset_write
+        from BBBAssetWritePolicy import world_external_package, require_asset_write
 
         if not asset_paths or len(set(asset_paths)) != len(asset_paths):
             raise RuntimeError("必须提供非空且不重复的精确资产路径")
@@ -2621,7 +2621,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             if not path.startswith("/Game/") or "." in path:
                 raise RuntimeError("必须提供 Game 下不带对象后缀的包路径")
             object_path = path + "." + path.rsplit("/", 1)[-1]
-            asset = external_actor_package(path) or unreal.EditorAssetLibrary.load_asset(object_path)
+            asset = world_external_package(path) or unreal.EditorAssetLibrary.load_asset(object_path)
             if asset is None:
                 raise RuntimeError("无法加载精确资产: " + object_path)
             assets.append(asset)
