@@ -75,6 +75,109 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def restore_tunnel_overhead(expected_level: str, proxy_path: str, spline_path: str, edit_layer: str,
+                                start_cm: float, end_cm: float, half_width_cm: float,
+                                clearance_cm: float, dry_run: bool = True) -> str:
+        """仅恢复明确地形编辑层内高于道路净空的洞口遮罩 保留车道高度及侧壁"""
+        from BBBAssetWritePolicy import require_write_access
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if not world or world.get_path_name().split('.', 1)[0] != expected_level:
+            raise RuntimeError('需要明确的当前关卡')
+        if unreal.EditorLevelLibrary.get_pie_worlds(False):
+            raise RuntimeError('需要编辑器世界')
+        prefix = world.get_path_name() + ':PersistentLevel.'
+        if not proxy_path.startswith(prefix) or not spline_path.startswith(prefix):
+            raise RuntimeError('地形和道路必须属于当前关卡')
+        proxy = unreal.load_object(None, proxy_path)
+        spline = unreal.load_object(None, spline_path)
+        if not isinstance(proxy, unreal.LandscapeProxy) or not isinstance(spline, unreal.SplineComponent):
+            raise RuntimeError('需要已加载的地形图块和样条组件')
+        if not dry_run:
+            require_write_access(proxy)
+        result = json.loads(unreal.BBBSceneGeometryEditorLibrary.paint_landscape_tunnel_openings(
+            proxy, spline, edit_layer, start_cm, end_cm, half_width_cm, 0, clearance_cm, dry_run, True))
+        if not result.get('success'):
+            raise RuntimeError(result.get('error', '地形编辑失败'))
+        return json.dumps(result, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def restore_foliage_instances(expected_level: str, actor_label: str, foliage_type: str,
+                                  transform_file: str, sha256: str) -> str:
+        """在一个已加载植被分区按世界变换恢复一个缺失的植被类型，核对已存在的实例以支持重试。"""
+        from BBBAssetWritePolicy import require_write_access
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if not world or world.get_path_name().split('.', 1)[0] != expected_level:
+            raise RuntimeError('活动关卡不匹配')
+        require_write_access(world)
+        actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+        matches = [a for a in actors if isinstance(a, unreal.InstancedFoliageActor) and a.get_actor_label() == actor_label]
+        if len(matches) != 1:
+            raise RuntimeError('需要唯一已加载植被分区')
+        cell = matches[0]
+        species = unreal.load_asset(foliage_type)
+        if not isinstance(species, unreal.FoliageType_InstancedStaticMesh):
+            raise RuntimeError('需要静态网格植被类型')
+        mesh = species.get_editor_property('mesh')
+        if not mesh:
+            raise RuntimeError('植被网格缺失')
+        origin = cell.get_actor_location()
+        import re
+        grid = re.search(r'_(\d+)_-?\d+_-?\d+_-?\d+$', cell.get_name())
+        if grid is None:
+            raise RuntimeError('需要有明确网格尺寸的分区植被演员')
+        size = int(grid.group(1))
+        import hashlib
+        from pathlib import Path
+        scratch = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()), 'temp').resolve()
+        path = Path(transform_file).resolve()
+        if not path.is_relative_to(scratch) or path.suffix.lower() != '.json' or path.stat().st_size > 24 * 1024 * 1024:
+            raise RuntimeError('需要 Saved/temp 中的植被变换数据')
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise RuntimeError('植被数据摘要已变更')
+        rows = json.loads(data)
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 65536:
+            raise RuntimeError('实例数量无效')
+        values = []
+        for row in rows:
+            if len(row) != 10 or not all(math.isfinite(v) for v in row):
+                raise RuntimeError('世界变换必须由十个有限浮点数组成')
+            if any(abs(a-b) > size/2 + 0.01 for a,b in zip(row[:3], origin.to_tuple())):
+                raise RuntimeError('植被实例超出目标分区')
+            if abs(sum(v*v for v in row[3:7])-1) > 0.0001 or min(row[7:]) <= 0:
+                raise RuntimeError('植被旋转或缩放无效')
+            value = unreal.Transform()
+            value.translation = unreal.Vector(*row[:3])
+            value.rotation = unreal.Quat(*row[3:7])
+            value.scale3d = unreal.Vector(*row[7:])
+            values.append(value)
+        def existing():
+            return [component.get_instance_transform(i, world_space=True)
+                    for component in cell.get_components_by_class(unreal.FoliageInstancedStaticMeshComponent)
+                    if component.get_editor_property('static_mesh') == mesh
+                    for i in range(component.get_instance_count())]
+        def keys(items):
+            def key(t):
+                q = t.rotation.to_tuple()
+                if next((a for a in reversed(q) if abs(a) > 1e-7), 1) < 0:
+                    q = tuple(-a for a in q)
+                return (tuple(round(v, 1) for v in t.translation.to_tuple()),
+                        tuple(round(v, 4) for v in q), tuple(round(v, 4) for v in t.scale3d.to_tuple()))
+            return sorted(key(t) for t in items)
+        current = existing()
+        if current and keys(current) != keys(values):
+            raise RuntimeError('已有同网格实例与输入不一致')
+        if not current:
+            cell.modify()
+            unreal.InstancedFoliageActor.add_instances_and_wait(world, species, values)
+        count = len(existing())
+        if count != len(rows):
+            raise RuntimeError('目标分区实例数量不匹配')
+        return json.dumps({'actor': cell.get_path_name(), 'instances': count, 'added': 0 if current else count})
+
+    @mcp_tool
+    @staticmethod
     def inspect_level_build(expected_level: str) -> str:
         """只读检查当前关卡原生光照有效性 HLOD 和不透明静态候选对象"""
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
