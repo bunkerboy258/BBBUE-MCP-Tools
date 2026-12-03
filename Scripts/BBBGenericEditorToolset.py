@@ -5513,6 +5513,13 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
 
     @mcp_tool
     @staticmethod
+    def configure_pbr_neutral_tonemapper(material_path: str) -> str:
+        """/** @param material_path 自有色调映射材质包 @return 保存并回读的 Khronos PBR Neutral 后处理材质 */"""
+        from BBBNeutralTonemapMaterial import configure_pbr_neutral_tonemapper
+        return configure_pbr_neutral_tonemapper(material_path)
+
+    @mcp_tool
+    @staticmethod
     def prune_unused_material_expressions(material_path: str) -> str:
         """清理自有材质不可达节点并编译保存
 

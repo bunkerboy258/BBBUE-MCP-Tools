@@ -250,3 +250,5 @@ GPU 分析改为 prepare、等待至少 60 帧、连续 capture、最后 restore
 2026-11-28 严禁多开编辑器三层硬拦截：修订 Law 移除“拉起独立进程”表述；`Start-BBBMcpEditor.ps1` 移除 `-Multiprocess`；`BBBMcpEditorStartup.py` 加入项目级 Win32 单实例互斥锁并在自动化多开时拒绝登记且立即退出；`HostRegistry.refresh()` 巡检发现已有主共享宿主后多余的自动化/无头 `UnrealEditor.exe` 副本时自动终止并告警。已完成语法编译校验与常驻服务重启。
 
 2026-11-29 角色后坐力分层迁移由 `animation.move_split_recoil_to_layers` 完成。正式主图和基础层已无警告编译并保存，回读验证两套骨骼遮罩、零秒采样、头部 AimIK 参数及姿势处理顺序。未运行 PIE。见 [动画图 MCP](Docs/BBBAnimationGraphMCP.md)。
+
+2026-12-03 `editor.configure_pbr_neutral_tonemapper` 在指定自有包内构建替换色调映射的后处理材质。适用于 sRGB 工作色域和 SDR 输出，使用引擎已预曝光的 HDR 场景和 Bloom。BBB_Evac 前台宿主独立回读后处理域和替换位置。算法见 [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral)。

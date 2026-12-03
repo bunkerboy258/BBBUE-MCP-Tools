@@ -4161,6 +4161,32 @@
         ]
       }
     },
+    "configure_pbr_neutral_tonemapper": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material_path": {
+            "type": "string",
+            "description": "自有色调映射材质包"
+          }
+        },
+        "required": [
+          "material_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "保存并回读的 Khronos PBR Neutral 后处理材质 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "configure_projectile_impact_system": {
       "inputSchema": {
         "type": "object",
