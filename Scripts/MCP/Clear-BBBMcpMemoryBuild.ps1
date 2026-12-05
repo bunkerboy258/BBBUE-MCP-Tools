@@ -1,4 +1,4 @@
-[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
+﻿[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
 param()
 
 $ErrorActionPreference = 'Stop'

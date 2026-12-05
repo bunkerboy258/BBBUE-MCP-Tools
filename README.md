@@ -256,3 +256,5 @@ GPU 分析改为 prepare、等待至少 60 帧、连续 capture、最后 restore
 2026-12-03 `editor.configure_pbr_neutral_tonemapper` 在指定自有包内构建替换色调映射的后处理材质。适用于 sRGB 工作色域和 SDR 输出，使用引擎已预曝光的 HDR 场景和 Bloom。BBB_Evac 前台宿主独立回读后处理域和替换位置。算法见 [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral)。
 
 2026-12-05 独立守护程序由 `Scripts/MCP/Native/BBBMcpSupervisor.cpp` 实现，使用本地 TCP 健康检查，每三秒核对服务身份和协议，异常时调用同一服务启动入口。`Scripts/MCP/Build-BBBMcpNative.ps1` 构建正式程序，`Start-BBBMcpService.ps1 -InstallAtLogon` 登记原生计划任务。原生守护已部署，8 项定向检查通过，覆盖健康响应、错误协议、畸形和超大响应、参数及带中文和空格路径的恢复启动。守护工作集约 5.1 MB，私有提交量约 0.7 MB。服务本体和控制台的整体空闲 20 MB 目标仍未完成验收。`Scripts/MCP/Clear-BBBMcpMemoryBuild.ps1 -WhatIf` 预览本次候选构建清理，实际执行前核对固定路径、SHA256、链接属性及运行状态，只删除本次候选程序与空目录。
+
+2026-12-05 清理脚本改为带 BOM 的 UTF-8，修复 Windows PowerShell 5.1 按本地编码误读中文导致的解析失败。已使用 Windows PowerShell 5.1 执行 -WhatIf 核验。
