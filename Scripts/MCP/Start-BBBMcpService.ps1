@@ -27,13 +27,15 @@ $identity = $serviceResult | ConvertFrom-Json
 if ($InstallAtLogon)
 {
     $userIdentity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $actionArguments = '-B "' + $serviceScript + '" --supervise --port ' + $Port
-    $supervisorPython = Join-Path (Split-Path $PythonPath -Parent) 'pythonw.exe'
-    if (-not (Test-Path -LiteralPath $supervisorPython -PathType Leaf))
+    $supervisor = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../Binaries/BBBMcpSupervisor.exe'))
+    if (-not (Test-Path -LiteralPath $supervisor -PathType Leaf))
     {
-        $supervisorPython = $PythonPath
+        & (Join-Path $PSScriptRoot 'Build-BBBMcpNative.ps1') | Out-Host
     }
-    $action = New-ScheduledTaskAction -Execute $supervisorPython -Argument $actionArguments
+    $directory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'BBBMcp'
+    $actionArguments = '--python "' + $PythonPath + '" --script "' + $serviceScript +
+        '" --directory "' + $directory + '" --port ' + $Port
+    $action = New-ScheduledTaskAction -Execute $supervisor -Argument $actionArguments
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $userIdentity
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $principal = New-ScheduledTaskPrincipal -UserId $userIdentity -LogonType Interactive -RunLevel Limited
