@@ -517,7 +517,7 @@ TOOL_POLICIES = {
     'animation.finalize_animation_runtime_assets': {'scope': {'fields': ['notify_source_paths', 'notify_target_paths', 'rebuild_animation_paths']}},
     'editor.migrate_actor_blueprint': {'scope': {'fields': ['source_path', 'destination_path', 'level_paths'], 'referencers': True}},
     'editor.spawn_static_mesh_batch': {'scope': {'fields': ['expected_level']}},
-    'editor.remove_scene_mesh_actors': {'scope': {'fields': ['expected_level', 'actor_paths']}},
+    'editor.remove_scene_actors': {'scope': {'fields': ['expected_level', 'actor_paths']}},
     'editor.set_scene_actor_collision': {'scope': {'fields': ['expected_level', 'actor_paths']}},
     'editor.generate_and_inspect_pcg': {'scope': {'fields': ['actor_path', 'expected_level']}},
     'editor.duplicate_loaded_actors_to_current_level': {'scope': {'fields': ['actor_paths']}},

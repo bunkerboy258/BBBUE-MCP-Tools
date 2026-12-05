@@ -4466,14 +4466,15 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
 
     @mcp_tool
     @staticmethod
-    def remove_scene_mesh_actors(expected_level: str, actor_paths: list[str], dry_run: bool = True) -> str:
+    def remove_scene_actors(expected_level: str, actor_paths: list[str], actor_class_path: str, dry_run: bool = True) -> str:
         """
         /**
-         * 删除显式列出的静态网格和文字演员 其它类型保留
+         * 删除显式列出且精确匹配类型的关卡演员
          * @param expected_level	预期活动关卡
          * @param actor_paths	明确对象路径列表
+         * @param actor_class_path	全部目标必须精确匹配的演员类路径
          * @param dry_run	只检查不删除
-         * @return 已删除或预览目标和保留对象
+         * @return 已删除或预览目标
          */
         """
         from BBBAssetWritePolicy import require_write_access
@@ -4486,14 +4487,12 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
         if not 1 <= len(actor_paths) <= 5000 or len(set(actor_paths)) != len(actor_paths):
             raise RuntimeError("对象路径列表数量或唯一性无效")
         targets = []
-        kept = []
         for path in actor_paths:
             actor = unreal.find_object(None, path)
             if not isinstance(actor, unreal.Actor) or actor.get_world() != world:
                 raise RuntimeError("对象不属于当前编辑器世界: " + path)
-            if not isinstance(actor, (unreal.StaticMeshActor, unreal.TextRenderActor)):
-                kept.append({"path": path, "label": actor.get_actor_label()})
-                continue
+            if actor.get_class().get_path_name() != actor_class_path:
+                raise RuntimeError("对象类型不匹配: " + path)
             require_write_access(actor)
             targets.append(actor)
         result = [{"path": actor.get_path_name(), "label": actor.get_actor_label()} for actor in targets]
@@ -4504,7 +4503,7 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
                     unreal.log_error("[BBBSceneBatch]删除失败 " + actor.get_path_name())
                     raise RuntimeError("删除失败 需检查已处理对象")
         unreal.log("[BBBSceneBatch]删除预览={} 数量={}".format(dry_run, len(result)))
-        return json.dumps({"dry_run": dry_run, "targets": result, "kept": kept}, ensure_ascii=False)
+        return json.dumps({"dry_run": dry_run, "targets": result}, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod

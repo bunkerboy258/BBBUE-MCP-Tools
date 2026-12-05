@@ -304,7 +304,7 @@ UE5.8 以 `DefaultKeyMappings` 为实际映射来源 工具调用引擎的 `unma
 
 `spawn_static_mesh_batch(expected_level, items)` 在校验关卡、编辑权限、全量输入变换、网格与唯一标签后创建最多400个独立静态网格演员。可选material、folder和collision，输入包含完整location/rotation/scale，不自动保存关卡。中途错误需按已返回/日志中的标签核对，禁止盲目重放。
 
-`remove_scene_mesh_actors(expected_level, actor_paths, dry_run=True)` 只接受最多5000个明确对象路径；先用dry_run预览，再对同一列表执行。仅删除StaticMeshActor与TextRenderActor，其它Actor保留并报告，拒绝PIE、错误世界与无编辑权限。不删除网格资产，不自动保存关卡。
+`editor.remove_scene_actors(expected_level, actor_paths, actor_class_path, dry_run=True)` 接受最多 5000 个精确演员路径。先预览目标 再对同一列表执行。工具在删除前逐项核对活动关卡、完整类路径与写入权限 任一不符即拒绝整个请求。由 MCP 批次保存关卡并回读结果。
 
 `create_static_mesh_points_graph(graph_path, mesh_path, points, collision=False)` 创建一个 CreatePoints 到 StaticMeshSpawner 的可编辑图。点列表每项包含 `location`、`rotation`、`scale` 三元数组，分别为世界厘米坐标、Pitch/Yaw/Roll 角度和正缩放。每图限制 1–12000 点，拒绝 PIE、非有限数值、无效网格及已有图覆盖，成功保存后日志报告点数。默认关闭实例碰撞，需阻挡的组显式开启。
 
