@@ -10,7 +10,7 @@ param(
     [int]$TimeoutSeconds = 90,
     [switch]$EnableRendering,
     [switch]$Visible,
-    [switch]$EnableAudio,
+    [switch]$DisableAudio,
     [switch]$MuteAudioOutput,
     [switch]$EnableSlateInspector,
     [ValidateSet('HighThroughput', 'Balanced', 'Economy', 'GamingBackground')]
@@ -141,13 +141,9 @@ try
         {
             throw '现有宿主为无渲染模式 请先完成宿主交接'
         }
-        if ($EnableAudio -and $commandLine -notmatch '(?i)(?:^|\s)-ini:Engine:\[Audio\]:UnfocusedVolumeMultiplier=1\.0(?:\s|$)')
+        if (-not $DisableAudio -and $commandLine -match '(?i)(?:^|\s)-NoSound(?:\s|$)')
         {
-            throw '现有宿主未开启后台音频 请先完成宿主交接'
-        }
-        if ($EnableAudio -and $commandLine -notmatch '(?i)-ini:EditorPerProjectUserSettings:\[/Script/UnrealEd\.LevelEditorMiscSettings\]:bAllowBackgroundAudio=True(?:\s|$)')
-        {
-            throw '现有宿主未开启编辑器后台音频 请先完成宿主交接'
+            throw '现有宿主为无声模式 请先完成宿主交接'
         }
         if ($Culture -and $commandLine -notmatch ('(?i)(?:^|\s)-culture=' + [Regex]::Escape($Culture) + '(?:\s|$)'))
         {
@@ -173,11 +169,11 @@ try
         {
             $editorArguments += @('-Unattended', '-RenderOffscreen')
         }
-        if (-not $EnableAudio)
+        if ($DisableAudio)
         {
             $editorArguments += '-NoSound'
         }
-        if ($EnableAudio)
+        else
         {
             $editorArguments += @('-AudioMixer', '-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0', '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorMiscSettings]:bAllowBackgroundAudio=True')
         }
