@@ -1,5 +1,6 @@
 import ast
 import copy
+from collections.abc import Mapping
 from functools import lru_cache, wraps
 import inspect
 import json
@@ -47,6 +48,7 @@ TOOL_DOMAINS = {
     "ObjectToolset": "object",
     "BlueprintToolset": "blueprint_base",
     "BlueprintDslToolset": "blueprint_dsl",
+    "AnimBlueprintDslToolset": "anim_blueprint_dsl",
     "BlueprintDslTools": "blueprint_special_graph",
     "DataTableToolset": "data_table",
     "ControlRigTools": "control_rig_base",
@@ -160,6 +162,36 @@ def start_automation_activity(test_filter):
     return {"filter": test_filter, "requested": True, "log_file": str(log_path), "log_offset": state["offset"]}
 
 
+class _SourceFunctions(Mapping):
+    """/** 保存函数源码范围，按调用解析函数体 */"""
+
+    def __init__(self, source, path):
+        self.lines = source.split("\n")
+        self.path = str(path)
+        self.spans = {}
+
+    def __len__(self):
+        return len(self.spans)
+
+    def __iter__(self):
+        return iter(self.spans)
+
+    def __contains__(self, name):
+        return name in self.spans
+
+    def __getitem__(self, name):
+        start, end = self.spans[name]
+        return _function_node(self.path, "\n".join(self.lines[start:end]), start)
+
+
+@lru_cache(maxsize=32)
+def _function_node(path, source, start):
+    """/** @param path	源码文件 @param source	函数源码 @param start	原始行偏移 @return 带源码位置的函数语法树 */"""
+    if source.startswith((" ", "\t")):
+        return ast.parse("\n" * (start - 1) + "if True:\n" + source, filename=path).body[0].body[0]
+    return ast.parse("\n" * start + source, filename=path).body[0]
+
+
 @lru_cache(maxsize=None)
 def source_index(module_name):
     """
@@ -172,12 +204,17 @@ def source_index(module_name):
     path = SCRIPTS_ROOT / (module_name + ".py")
     if module_name.endswith("_actions"):
         path = SCRIPTS_ROOT / "MCP/ThirdParty/GenOrca" / (module_name + ".py")
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
-    functions = {}
+    source = path.read_text(encoding="utf-8-sig")
+    tree = ast.parse(source, filename=str(path))
+    functions = _SourceFunctions(source, path)
     imports = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
-            functions[node.name] = node
+            start = min((item.lineno for item in node.decorator_list), default=node.lineno)
+            if node.decorator_list:
+                while start > 1 and not functions.lines[start - 1].lstrip().startswith("@"):
+                    start -= 1
+            functions.spans[node.name] = (start - 1, node.end_lineno)
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports[alias.asname or alias.name] = alias.name
@@ -218,17 +255,38 @@ def _walk_native_requirements(module_name, function_name, visited, arguments=Non
     if key in visited:
         return {}
     visited.add(key)
+    if arguments is None:
+        direct, children = _static_native_calls(module_name, function_name)
+    else:
+        direct, children = _native_calls(module_name, function_name, arguments)
+    requirements = {name: methods.copy() for name, methods in direct.items()}
+    for child, bound in children:
+        for name, methods in _walk_native_requirements(*child, visited, bound).items():
+            requirements.setdefault(name, set()).update(methods)
+    return requirements
+
+
+@lru_cache(maxsize=None)
+def _static_native_calls(module_name, function_name):
+    """/** @param module_name	源码模块 @param function_name	函数名 @return 直接原生引用及本地调用 */"""
+    return _native_calls(module_name, function_name, None)
+
+
+def _native_calls(module_name, function_name, arguments):
+    """/** @param module_name	源码模块 @param function_name	函数名 @param arguments	已绑定参数 @return 直接依赖与后续调用 */"""
     index = source_index(module_name)
     function = index["functions"].get(function_name)
     if function is None:
-        return {}
+        return {}, []
     if arguments is not None:
         function = copy.deepcopy(function)
         function.body = selected_statements(function.body, arguments)
     requirements = {}
+    children = []
     aliases = {}
-    call_targets = {id(node.func) for node in ast.walk(function) if isinstance(node, ast.Call)}
-    for node in ast.walk(function):
+    nodes = list(ast.walk(function))
+    call_targets = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+    for node in nodes:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "unreal":
             if node.attr.startswith("BBB"):
                 aliases[ast.unparse(node)] = node.attr
@@ -239,16 +297,18 @@ def _walk_native_requirements(module_name, function_name, visited, arguments=Non
                 if isinstance(name, str) and (name.startswith("BBB")):
                     aliases[ast.unparse(node)] = name
                     requirements.setdefault(name, set())
-    for node in ast.walk(function):
-        if isinstance(node, ast.Assign) and ast.unparse(node.value) in aliases:
-            for target in node.targets:
-                aliases[ast.unparse(target)] = aliases[ast.unparse(node.value)]
-    for node in ast.walk(function):
-        if isinstance(node, ast.Attribute) and ast.unparse(node.value) in aliases:
-            owner = aliases[ast.unparse(node.value)]
+    if aliases:
+        for node in nodes:
+            if isinstance(node, ast.Assign):
+                owner = aliases.get(ast.unparse(node.value))
+                if owner:
+                    for target in node.targets:
+                        aliases[ast.unparse(target)] = owner
+    for node in nodes:
+        if aliases and isinstance(node, ast.Attribute) and (owner := aliases.get(ast.unparse(node.value))):
             if id(node) in call_targets or owner.endswith("Library"):
                 requirements[owner].add(node.attr)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2:
+        if aliases and isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2:
             owner = aliases.get(ast.unparse(node.args[0]))
             if owner and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
                 requirements[owner].add(node.args[1].value)
@@ -274,9 +334,8 @@ def _walk_native_requirements(module_name, function_name, visited, arguments=Non
                 if target is not None:
                     bound = {parameter.arg: value for parameter, expression in zip(target.args.args, node.args) for value in [static_value(expression, arguments)] if value is not UNKNOWN_VALUE}
                     bound.update({keyword.arg: value for keyword in node.keywords for value in [static_value(keyword.value, arguments)] if keyword.arg is not None and value is not UNKNOWN_VALUE})
-            for name, methods in _walk_native_requirements(*child, visited, bound).items():
-                requirements.setdefault(name, set()).update(methods)
-    return requirements
+            children.append((child, bound))
+    return requirements, children
 
 
 UNKNOWN_VALUE = object()
@@ -533,8 +592,8 @@ def tool_contract(toolset, name, schema, description="", annotations=None):
     domain = TOOL_DOMAINS.get(definition)
     if domain is None and not definition.startswith("BBB") and definition != "ProgrammaticToolset":
         domain = re.sub(r"(?<!^)(?=[A-Z])", "_", definition.removesuffix("Tools")).lower()
-    if definition in {"ConsoleToolset", "FileSystemToolset", "LiveCodingToolset", "PluginToolset",
-            "CheatsToolset", "MCPClientToolset", "InputToolset", "PythonScriptingTools", "SourceControlHelpers"}:
+    if definition in {"ConsoleToolset", "FileSystemToolset", "ShellToolset",
+            "MCPClientToolset", "PythonScriptingTools", "SourceControlHelpers"}:
         return None
     if definition == "ObjectToolset" and name == "ListProperties":
         return None
@@ -624,7 +683,7 @@ def tool_contract(toolset, name, schema, description="", annotations=None):
             contract.update(access="read")
         if name == "write_graph_dsl" and "graph" in parameters.get("properties", {}):
             contract.update(scope={"fields": ["graph"]})
-    if definition == "BlueprintDslToolset":
+    if definition in {"BlueprintDslToolset", "AnimBlueprintDslToolset"}:
         action = name.casefold()
         contract["id"] = domain + "." + action
         if action in {"read", "docs", "schema", "diff", "findnodereferences", "find_node_references"}:
@@ -719,7 +778,7 @@ class ToolCatalog:
         for contract in backend.external_contracts():
             self.add(contract)
 
-    def add(self, contract):
+    def add(self, contract, *, verified_dependencies=False):
         """/** @param contract 已核实契约 @return 登记完成 */"""
         if contract["id"] in self.tools:
             raise ValueError("DUPLICATE_TOOL_ID")
@@ -729,15 +788,17 @@ class ToolCatalog:
         except ScopeContractError as error:
             self._scope_error(contract["id"], error)
             return False
-        item["dependencies"] = []
-        if item["definition"] in TOOL_DOMAINS and item["definition"].startswith("BBB"):
-            item["dependencies"] = sorted(library + "." + function for library, functions in native_requirements(item["definition"], item["name"]).items() for function in functions)
+        if not verified_dependencies:
+            item["dependencies"] = []
+            if item["definition"] in TOOL_DOMAINS and item["definition"].startswith("BBB"):
+                item["dependencies"] = sorted(library + "." + function for library, functions in native_requirements(item["definition"], item["name"]).items() for function in functions)
         item.setdefault("summary", item["name"].replace("_", " "))
         if item["summary"] == item["name"] and item["id"] in SUMMARIES:
             item["summary"] = SUMMARIES[item["id"]]
         self.tools[item["id"]] = item
         self.scope_errors.pop(item["id"], None)
         self._search_cache = None
+        self._version_cache = None
         return True
 
     def _scope_error(self, identity, error):
@@ -747,14 +808,12 @@ class ToolCatalog:
 
     def version(self):
         """/** @return 当前注册契约集合的确定版本 */"""
-        signature = tuple((identity, item["version"], item["summary"]) for identity, item in self.tools.items())
         cached = getattr(self, "_version_cache", None)
-        if cached is None or cached[0] != signature:
-            version = hashlib.sha256(json.dumps([sorted(signature), ROUTES, PURPOSES, ALIASES, HINTS], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
-            cached = (signature, version)
+        if cached is None:
+            signature = sorted((identity, item["version"], item["summary"]) for identity, item in self.tools.items())
+            cached = hashlib.sha256(json.dumps([signature, ROUTES, PURPOSES, ALIASES, HINTS], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
             self._version_cache = cached
-            self._search_cache = None
-        return cached[1]
+        return cached
 
     def find(self, query, limit=3):
         """/** @param query 目标关键字 @param limit 结果上限 @return 候选工具 */"""
@@ -812,18 +871,26 @@ class ToolCatalog:
             self._search_cache = cache
         candidates = []
         missing = getattr(getattr(self, "backend", None), "unavailable_native", None)
+        comment_query = any(word in normalized for word in ("注释", "comment", "annotate", "区块"))
+        annotate = comment_query or any("annotate" in group for group in groups)
+        layout = not comment_query and any(word in normalized for word in ("布局", "排版", "layout", "整理", "摆整齐", "排整齐"))
+        required_matches = min(2, len(groups))
         for contract, identity, words, text in cache[1]:
             exact_name = contract.get("action", contract["name"]).casefold()
-            exact = normalized in {identity, exact_name}
+            exact = normalized == identity or normalized == exact_name
             score = 1000 if exact else 0
             matched = 0
             for values in groups:
-                weight = max((12 if value in words else 6 if value in text else 0 for value in values), default=0)
+                if len(values) == 1:
+                    value = values[0]
+                    weight = 12 if value in words else 6 if value in text else 0
+                else:
+                    weight = max((12 if value in words else 6 if value in text else 0 for value in values), default=0)
                 score += weight + (3 if values[0] in words else 0)
                 matched += bool(weight)
-            phrase_matches = sum(word in text for word in phrases)
+            phrase_matches = sum(word in text for word in phrases) if phrases else 0
             score += 8 * phrase_matches
-            if not exact and not phrase_matches and (not groups or matched < min(2, len(groups))):
+            if not exact and not phrase_matches and (not groups or matched < required_matches):
                 continue
             if matched:
                 score += 16 * matched / max(1, len(groups))
@@ -833,9 +900,9 @@ class ToolCatalog:
                 score += 8 if contract["access"] != "read" else -8
             if not reading and not writing:
                 score += 8 if contract["access"] == "read" else 0
-            if any(word in normalized for word in ("注释", "comment", "annotate", "区块")) or any("annotate" in group for group in groups):
+            if annotate:
                 score += 18 if "annotate" in words else 0
-            if any(word in normalized for word in ("布局", "排版", "layout", "整理", "摆整齐", "排整齐")) and not any(word in normalized for word in ("注释", "comment", "annotate", "区块")):
+            if layout:
                 score += 18 if "layout" in words else 0
             if graph_task and graph_details and identity.startswith("blueprint."):
                 score += 20

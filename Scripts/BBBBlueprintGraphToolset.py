@@ -19,6 +19,19 @@ MCP_INPUTS = {
             'newPath': {'type': 'array', 'items': {'type': 'string'}}},
             'required': ['oldPath', 'newPath'], 'additionalProperties': False}},
     },
+    'route_blueprint_graph_connection': {
+        'points_json': {
+            'type': 'array',
+            'minItems': 0,
+            'maxItems': 32,
+            'items': {
+                'type': 'object',
+                'properties': {'x': {'type': 'integer', 'minimum': -100000, 'maximum': 100000}, 'y': {'type': 'integer', 'minimum': -100000, 'maximum': 100000}},
+                'required': ['x', 'y'],
+                'additionalProperties': False,
+            },
+        },
+    },
     'set_blueprint_node_positions': {
         'positions_json': {
             'type': 'array',
@@ -137,6 +150,12 @@ def _capture_layout_graph(graph):
     graph_editor = unreal.BlueprintGraphEditor.get_graph_editor(graph)
     graph_nodes = list(graph_editor.list_all_nodes()) + list(graph_editor.list_comment_nodes())
     all_objects = {node.get_path_name(): node for node in graph_nodes}
+    node_comments = {}
+    if any(node.get_class().get_name() == "K2Node_Knot" for node in graph_nodes):
+        logical = json.loads(unreal.BBBBlueprintEditorLibrary.inspect_blueprint_graph_logical_snapshot(graph))
+        if logical.get("error"):
+            raise RuntimeError("布线注释读取失败 " + logical["error"])
+        node_comments = {node["guid"]: node["nodeComment"] for node in logical["nodes"]}
     items = geometry["nodes"]
     if set(all_objects) != {item["path"] for item in items}:
         raise RuntimeError("原生几何快照与脚本节点列表不一致")
@@ -146,6 +165,7 @@ def _capture_layout_graph(graph):
         node = all_objects[path]
         snapshot = {
             "id": path,
+            "guid": item["guid"],
             "x": int(item["x"]),
             "y": int(item["y"]),
             "width": int(item["width"]),
@@ -153,6 +173,8 @@ def _capture_layout_graph(graph):
             "exec": bool(item["executionPins"]),
             "pose": any(pin["kind"] == "pose" for pin in item["pins"]),
             "primaryOffset": min((pin["y"] for pin in item["pins"] if pin["kind"] in ("pose", "exec")), default=0),
+            "reroute": node.get_class().get_name() == "K2Node_Knot" and not node_comments.get(item["guid"]) and unreal.EditorAssetLibrary.get_metadata_tag(node, "BBBLayoutRoute") == "1",
+            "nodeComment": node_comments.get(item["guid"], ""),
         }
         if item["comment"]:
             snapshot["members"] = sorted(item["members"])
@@ -215,10 +237,93 @@ def _capture_layout_graph(graph):
     return objects, nodes, edges, comments, estimated
 
 
+def _route_graph_connection(graph, source_guid, source_name, target_guid, target_name, points):
+    """/** @return 原位替换一条纯布线链 保持其它扇出连接及原始端点 */"""
+    if unreal.EditorLevelLibrary.get_pie_worlds(False):
+        raise RuntimeError("PIE 期间禁止修改蓝图布线")
+    objects, nodes, _, _, _ = _capture_layout_graph(graph)
+    by_guid = {node["guid"]: objects[key] for key, node in nodes.items()}
+    source_node = by_guid.get(source_guid)
+    target_node = by_guid.get(target_guid)
+    if source_node is None or target_node is None:
+        raise RuntimeError("布线端点已不存在")
+    source = next((pin for pin in source_node.list_all_pins() if str(pin.get_pin_name()) == source_name and pin.get_pin_direction() == unreal.EdGraphPinDirection.EGPD_OUTPUT), None)
+    target = next((pin for pin in target_node.list_all_pins() if str(pin.get_pin_name()) == target_name and pin.get_pin_direction() == unreal.EdGraphPinDirection.EGPD_INPUT), None)
+    if source is None or target is None:
+        raise RuntimeError("布线端点引脚不存在")
+    old_nodes = None
+    for link in source.list_connected_pins():
+        current = link
+        chain = []
+        visited = set()
+        while not current.is_same_native_pin(target):
+            node = current.get_owning_node()
+            path = node.get_path_name()
+            if path in visited or node.get_class().get_name() != "K2Node_Knot" or nodes[path]["nodeComment"]:
+                break
+            visited.add(path)
+            pins = list(node.list_all_pins())
+            inputs = [pin for pin in pins if pin.get_pin_direction() == unreal.EdGraphPinDirection.EGPD_INPUT]
+            outputs = [pin for pin in pins if pin.get_pin_direction() == unreal.EdGraphPinDirection.EGPD_OUTPUT]
+            if len(inputs) != 1 or len(outputs) != 1 or len(inputs[0].list_connected_pins()) != 1 or len(outputs[0].list_connected_pins()) != 1:
+                break
+            chain.append(node)
+            current = outputs[0].list_connected_pins()[0]
+        if current.is_same_native_pin(target):
+            old_nodes = chain
+            break
+    if old_nodes is None:
+        raise RuntimeError("未找到直接连接或可替换的单入单出布线链")
+    old_points = [{"x": nodes[node.get_path_name()]["x"], "y": nodes[node.get_path_name()]["y"]} for node in old_nodes]
+    editor = unreal.BlueprintGraphEditor.get_graph_editor(graph)
+
+    def create(route):
+        """/** @return 以原生类型检查建立新路由 并标记工具归属 */"""
+        if not route:
+            return
+        before = {node.get_path_name() for node in editor.list_all_nodes()}
+        success = unreal.BBBBlueprintEditorLibrary.route_blueprint_graph_connection(graph, source_guid, source_name, target_guid, target_name, [unreal.IntPoint(point["x"], point["y"]) for point in route])
+        new_nodes = [node for node in editor.list_all_nodes() if node.get_path_name() not in before]
+        try:
+            if not success:
+                raise RuntimeError("原生布线失败")
+            if len(new_nodes) != len(route) or any(node.get_class().get_name() != "K2Node_Knot" for node in new_nodes):
+                raise RuntimeError("布线生成了额外逻辑节点 拒绝改变原始结构")
+            for node in new_nodes:
+                unreal.EditorAssetLibrary.set_metadata_tag(node, "BBBLayoutRoute", "1")
+                if unreal.EditorAssetLibrary.get_metadata_tag(node, "BBBLayoutRoute") != "1":
+                    raise RuntimeError("布线归属写入回读不符")
+        except Exception:
+            for node in new_nodes:
+                unreal.EditorAssetLibrary.remove_metadata_tag(node, "BBBLayoutRoute")
+            editor.remove_nodes(new_nodes)
+            if not any(pin.is_same_native_pin(target) for pin in source.list_connected_pins()) and not source.try_create_connection(target):
+                raise RuntimeError("布线归属失败后 原始端点恢复失败")
+            raise
+
+
+    with unreal.ScopedEditorTransaction("BBB Route Blueprint Connection"):
+        graph.get_outer().modify()
+        graph.modify()
+        source_node.modify()
+        target_node.modify()
+        if old_nodes:
+            for node in old_nodes:
+                unreal.EditorAssetLibrary.remove_metadata_tag(node, "BBBLayoutRoute")
+            editor.remove_nodes(old_nodes)
+        if old_nodes and not source.try_create_connection(target):
+            raise RuntimeError("无法恢复路由原始端点")
+        try:
+            create(points)
+        except Exception:
+            create(old_points)
+            raise
+    return len(old_nodes)
+
+
 
 @unreal.uclass()
 class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
-
     @mcp_tool
     @staticmethod
     def add_enum_function_param(graph_path: str, param_name: str, enum_path: str, input_param: bool) -> str:
@@ -246,7 +351,6 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
             graph_editor.add_graph_output_parameter(param_name, pin_type)
         unreal.BlueprintEditorLibrary.compile_blueprint(graph.get_outer())
         return json.dumps({'graph': graph_path, 'parameter': param_name, 'type': pin_type.export_text()})
-
 
     @mcp_tool
     @staticmethod
@@ -276,35 +380,106 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
         unreal.BlueprintEditorLibrary.compile_blueprint(blueprint)
         return json.dumps({'blueprint': blueprint_path, 'name': name, 'type': map_type.export_text()})
 
+    @mcp_tool
+    @staticmethod
+    def configure_transient_pose_watches(blueprint_path: str, node_guids: list[str], enabled: bool = True) -> str:
+        """
+        /**
+         * 为明确动画节点配置临时分阶段姿势观察 不保存调试对象
+         * @param blueprint_path	项目动画蓝图
+         * @param node_guids	最多十六个动画节点标识
+         * @param enabled	建立或清除本工具的观察
+         * @return 原生观察配置结果
+         */
+        """
+        if not blueprint_path.startswith('/Game/_Project/'):
+            raise RuntimeError('需要项目动画蓝图')
+        if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
+            raise RuntimeError('请先结束 PIE 再配置姿势观察')
+        blueprint = unreal.load_asset(blueprint_path)
+        if not isinstance(blueprint, unreal.AnimBlueprint):
+            raise RuntimeError('动画蓝图不存在')
+        result = json.loads(unreal.BBBBlueprintEditorLibrary.configure_transient_pose_watches(blueprint, node_guids, enabled))
+        if result.get('error'):
+            raise RuntimeError('临时姿势观察配置失败 ' + result['error'])
+        return json.dumps(result, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
-    def convert_notify_blueprint_to_state(blueprint_path: str, state_class: str, child_paths: list[str]) -> str:
+    def guard_normalized_vector_output(graph_path: str, normalized_guid: str, fallback_guid: str,
+                                       expected_snapshot: str, input_tolerance: float = 0.05, dry_run: bool = True) -> str:
         """
         /**
-         * @param blueprint_path	明确普通通知蓝图
-         * @param state_class	原生状态通知父类
-         * @param child_paths	明确子通知蓝图
-         * @return 编译保存结果与父类
+         * 在归一化前识别短向量并选择明确候选 保留原有计算和消费者
+         * @param graph_path	项目函数图
+         * @param normalized_guid	待保护的 Normal 节点
+         * @param fallback_guid	提供有效候选的另一个 Normal 节点
+         * @param expected_snapshot	当前图表快照
+         * @param input_tolerance	归一化输入各分量的退化范围
+         * @param dry_run	只核对不修改
+         * @return 新节点与严格编译保存结果
          */
         """
-        from BBBAssetWritePolicy import require_asset_write
-        blueprint = unreal.load_asset(blueprint_path)
-        parent = unreal.load_class(None, state_class)
-        children = [unreal.load_asset(path) for path in child_paths]
-        if not isinstance(blueprint, unreal.Blueprint) or parent is None or any(not isinstance(item, unreal.Blueprint) for item in children):
-            raise RuntimeError('需要明确通知蓝图 原生状态类与子类')
-        require_asset_write([blueprint] + children)
-        if not unreal.BBBBlueprintEditorLibrary.convert_notify_blueprint_to_state(blueprint, parent):
-            raise RuntimeError('通知类型转换失败 不保存')
-        for child in children:
-            unreal.BlueprintEditorLibrary.compile_blueprint(child)
-            if child.get_editor_property('status') != unreal.BlueprintStatus.BS_UP_TO_DATE:
-                raise RuntimeError('子通知编译失败 不保存: ' + child.get_path_name())
-        for item in [blueprint] + children:
-            if not unreal.EditorAssetLibrary.save_loaded_asset(item, False):
-                raise RuntimeError('通知保存失败')
-        return json.dumps({'saved': True, 'blueprint': blueprint_path, 'children': child_paths, 'parent': state_class}, ensure_ascii=False)
+        if not graph_path.startswith('/Game/_Project/'):
+            raise RuntimeError('需要明确的项目函数图')
+        if not 0.0 < input_tolerance < 1.0:
+            raise RuntimeError('输入退化容差必须大于零且小于一')
+        if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
+            raise RuntimeError('PIE 期间禁止修改方向图')
+        before = json.loads(BBBBlueprintGraphToolset._graph_snapshot(graph_path))
+        if not expected_snapshot or before['snapshot'] != expected_snapshot:
+            raise RuntimeError('图表快照已变化')
+        rows = {row['guid']: row for row in before['nodes']}
+        targets = [rows.get(normalized_guid), rows.get(fallback_guid)]
+        if normalized_guid == fallback_guid or any(row is None or row.get('function', {}).get('name') != 'Normal' for row in targets):
+            raise RuntimeError('需要两个不同的归一化节点')
+        graph = unreal.load_object(None, graph_path)
+        blueprint = unreal.load_asset(graph_path.split('.', 1)[0])
+        editor = unreal.BlueprintGraphEditor.get_graph_editor(graph)
+        objects = {node.get_path_name(): node for node in editor.list_all_nodes()}
+        normalized, fallback = [objects[row['path']] for row in targets]
+        output = normalized.find_output_pin('ReturnValue')
+        consumers = list(output.list_connected_pins())
+        sources = list(normalized.find_input_pin('A').list_connected_pins())
+        if len(consumers) != 1:
+            raise RuntimeError('归一化输出必须有唯一消费者')
+        if len(sources) != 1:
+            raise RuntimeError('归一化输入必须有唯一来源')
+        consumer_path = consumers[0].get_owning_node().get_path_name()
+        consumer_row = next((row for row in rows.values() if row['path'] == consumer_path), None)
+        if consumer_row and consumer_row.get('function', {}).get('name') == 'SelectVector':
+            raise RuntimeError('输出已连接方向选择 不重复添加保护')
+        if dry_run:
+            return json.dumps({'dryRun': True, 'normalized': normalized_guid, 'fallback': fallback_guid})
+        require_write_access(blueprint)
+
+        def connect(source, target):
+            """/** @param source 来源引脚 @param target 目标引脚 @return 连接失败时中止 */"""
+            if not source.try_create_connection(target):
+                raise RuntimeError('方向退化保护连接失败')
+
+        with unreal.ScopedEditorTransaction('保护归一化向量退化结果'):
+            blueprint.modify()
+            graph.modify()
+            test = editor.add_call_function_node('/Script/Engine.KismetMathLibrary.Vector_IsNearlyZero')
+            select = editor.add_call_function_node('/Script/Engine.KismetMathLibrary.SelectVector')
+            position = normalized.get_node_pos()
+            test.set_node_pos(unreal.IntPoint(position.x, position.y + 200))
+            select.set_node_pos(unreal.IntPoint(position.x + 340, position.y))
+            output.break_single_pin_link(consumers[0])
+            connect(sources[0], test.find_input_pin('A'))
+            connect(output, select.find_input_pin('B'))
+            connect(fallback.find_output_pin('ReturnValue'), select.find_input_pin('A'))
+            connect(test.find_output_pin('ReturnValue'), select.find_input_pin('bPickA'))
+            connect(select.find_output_pin('ReturnValue'), consumers[0])
+            if not test.find_input_pin('Tolerance').set_pin_value(str(input_tolerance)):
+                raise RuntimeError('方向退化容差写入失败')
+        unreal.BlueprintEditorLibrary.compile_blueprint(blueprint)
+        if blueprint.get_editor_property('status') != unreal.BlueprintStatus.BS_UP_TO_DATE:
+            raise RuntimeError('方向退化保护编译失败 不保存')
+        if not unreal.EditorAssetLibrary.save_loaded_asset(blueprint, False):
+            raise RuntimeError('方向退化保护保存失败')
+        return json.dumps({'saved': True, 'created': [test.get_path_name(), select.get_path_name()]})
 
     @mcp_tool
     @staticmethod
@@ -333,7 +508,6 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
         if not unreal.EditorAssetLibrary.save_loaded_asset(blueprint, False):
             raise RuntimeError('蓝图说明保存失败')
         return json.dumps({'graph': graph_path, 'nodeGuid': node_guid, 'text': text, 'saved': True}, ensure_ascii=False)
-
 
     @mcp_tool
     @staticmethod
@@ -402,8 +576,27 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
         result['saved'] = True
         return json.dumps(result, ensure_ascii=False)
 
-
     """通过显式语言映射复用官方蓝图图表工具 不改变编辑器语言"""
+
+    @mcp_tool
+    @staticmethod
+    def route_blueprint_graph_connection(graph_path: str, source_node: str, source_pin: str,
+                                         target_node: str, target_pin: str, points_json: str) -> str:
+        """为现有连接插入纯布线节点 保留原始输入输出语义 不保存"""
+        graph = unreal.load_object(None, graph_path)
+        if not isinstance(graph, unreal.EdGraph) or not graph_path.startswith("/Game/"):
+            raise RuntimeError("需要明确的项目图表")
+        points = json.loads(points_json)
+        if not isinstance(points, list) or not 0 <= len(points) <= 32:
+            raise RuntimeError("布线坐标数量必须在零至三十二之间 空数组恢复直接连接")
+        positions = []
+        for point in points:
+            if set(point) != {"x", "y"} or any(type(point[axis]) is not int or abs(point[axis]) > 100000 for axis in ("x", "y")):
+                raise RuntimeError("布线坐标必须为范围内的整数")
+            positions.append(unreal.IntPoint(point["x"], point["y"]))
+        require_write_access(graph.get_outer())
+        removed = _route_graph_connection(graph, source_node, source_pin, target_node, target_pin, points)
+        return json.dumps({"graph": graph_path, "routed": True, "added": len(positions), "removed": removed}, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
@@ -1062,8 +1255,6 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
 
         return json.dumps(graph_view(result, view, node_guids, offset, limit, expected_snapshot), ensure_ascii=False)
 
-
-
     @mcp_tool
     @staticmethod
     def create_blueprint_graph_node(graph_path: str, node_type_id: str, position_x: int, position_y: int) -> str:
@@ -1104,6 +1295,35 @@ class BBBBlueprintGraphToolset(unreal.ToolsetDefinition):
         import BBBBlueprintFunctionRefactor
         return json.dumps(importlib.reload(BBBBlueprintFunctionRefactor).extract_update_function(
             graph_path, node_guids, function_name, dry_run), ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def convert_notify_blueprint_to_state(blueprint_path: str, state_class: str, child_paths: list[str]) -> str:
+        """
+        /**
+         * @param blueprint_path	明确普通通知蓝图
+         * @param state_class	原生状态通知父类
+         * @param child_paths	明确子通知蓝图
+         * @return 编译保存结果与父类
+         */
+        """
+        from BBBAssetWritePolicy import require_asset_write
+        blueprint = unreal.load_asset(blueprint_path)
+        parent = unreal.load_class(None, state_class)
+        children = [unreal.load_asset(path) for path in child_paths]
+        if not isinstance(blueprint, unreal.Blueprint) or parent is None or any(not isinstance(item, unreal.Blueprint) for item in children):
+            raise RuntimeError('需要明确通知蓝图 原生状态类与子类')
+        require_asset_write([blueprint] + children)
+        if not unreal.BBBBlueprintEditorLibrary.convert_notify_blueprint_to_state(blueprint, parent):
+            raise RuntimeError('通知类型转换失败 不保存')
+        for child in children:
+            unreal.BlueprintEditorLibrary.compile_blueprint(child)
+            if child.get_editor_property('status') != unreal.BlueprintStatus.BS_UP_TO_DATE:
+                raise RuntimeError('子通知编译失败 不保存: ' + child.get_path_name())
+        for item in [blueprint] + children:
+            if not unreal.EditorAssetLibrary.save_loaded_asset(item, False):
+                raise RuntimeError('通知保存失败')
+        return json.dumps({'saved': True, 'blueprint': blueprint_path, 'children': child_paths, 'parent': state_class}, ensure_ascii=False)
 
 
 _registration = Registration([BBBBlueprintGraphToolset])

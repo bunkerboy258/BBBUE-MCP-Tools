@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import argparse
 from contextlib import contextmanager
 import ctypes
@@ -6,18 +12,13 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
-from pathlib import Path
 import subprocess
 import socket
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, build_opener, ProxyHandler
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from MCP.mcp_source_version import install_source_loader
 
@@ -169,24 +170,33 @@ class CachedCatalog(ToolCatalog):
         if self.path.exists():
             try:
                 value = json.loads(self.path.read_text(encoding="utf-8"))
+                current = value.get("source") == _loaded_source_version
                 for contract in value["tools"].values():
                     definition = contract["definition"]
-                    if definition in TOOL_DOMAINS and definition.startswith("BBB") and contract["name"] not in source_index(definition)["public_tools"]:
+                    if not current and definition in TOOL_DOMAINS and definition.startswith("BBB") and contract["name"] not in source_index(definition)["public_tools"]:
                         continue
-                    self.add(contract)
+                    self.add(contract, verified_dependencies=current and isinstance(contract.get("dependencies"), list))
                 self.version()
             except (OSError, ValueError, KeyError, TypeError):
                 self.tools = {}
                 logging.warning("catalog_snapshot_invalid")
 
-    def refresh(self, backend):
-        """/** @param backend 已核实的执行端 @return 当前实际目录 */"""
-        catalog = ToolCatalog(backend)
-        atomic_json(self.path, {"tools": catalog.tools, "version": catalog.version()})
+    def install(self, catalog, backend):
+        """/** @param catalog	已解析目录 @param backend	登记宿主 @return 已更新服务快照 */"""
+        version = catalog.version()
+        snapshot = {}
+        for identity, contract in catalog.tools.items():
+            definition = contract["definition"]
+            if definition in TOOL_DOMAINS and definition.startswith("BBB") and contract["name"] not in source_index(definition)["public_tools"]:
+                continue
+            snapshot[identity] = contract
+        stamp = _loaded_source_version if getattr(backend, "loaded_source_version", None) == _loaded_source_version else None
+        atomic_json(self.path, {"tools": snapshot, "version": version, "source": stamp})
         self.tools = catalog.tools
         self.scope_errors = catalog.scope_errors
         self.backend = backend
-        return self
+        self._search_cache = None
+        self._version_cache = version
 
 
 class ProjectRuntime:
@@ -329,10 +339,7 @@ class ProjectRuntime:
                     old.close()
                     if old.worker and old.worker.is_alive():
                         raise RuntimeError("PREVIOUS_EXECUTION_SETTLING")
-                self.catalog.tools = catalog.tools
-                self.catalog.scope_errors = catalog.scope_errors
-                self.catalog.backend = backend
-                atomic_json(self.catalog.path, {"tools": catalog.tools, "version": catalog.version()})
+                self.catalog.install(catalog, backend)
                 previous_backend = self.backend
                 self.backend = backend
                 self.identity = identity
@@ -408,7 +415,7 @@ class ProjectRuntime:
                         "queued": 0, "pie": False, "activities": 0, "dirty": 0, "asset_occupancy": [],
                         "owned_activities": []}
                     if batch:
-                        stored = next((item for item in self.clients.stored_jobs() if item["id"] == batch and item["owner"] == self.clients.digest(client)), None)
+                        stored = self.clients.stored_job(batch, client)
                         if stored is None:
                             raise McpBusinessError({"status": "rejected", "code": "BATCH_OWNERSHIP"})
                         value = {"batch": batch, "status": stored["status"], "completed": stored["completed"], "results": stored["results"], "next": None}
@@ -461,12 +468,8 @@ class ProjectRuntime:
             gateway = self.gateway
         if gateway:
             return gateway.jobs.operator_jobs()
-        rows = []
-        for item in self.clients.stored_jobs():
-            active = item.get("status") in {"queued", "running"} or item.get("pie") or item.get("host_active") or item.get("activities") or item.get("owned_dirty") or item.get("coordination", {}).get("packages")
-            if active:
-                rows.append({"owner": "@" + item["owner"], "status": "recovering"})
-        return rows
+        return [{"owner": "@" + owner, "status": "recovering"}
+                for owner in self.clients.stored_recovery_owners()]
 
     def control(self, client, action, batch=None, operator=None, lease_seconds=60, host=None, dialog=None, button=None):
         """/** @param client 所属客户端 @param action 控制动作 @param batch 批次 @return 归属范围内的结果 */"""
@@ -711,18 +714,8 @@ def main():
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--ensure", action="store_true")
-    parser.add_argument("--supervise", action="store_true")
     arguments = parser.parse_args()
     directory = arguments.directory or service_directory()
-    if arguments.supervise:
-        handler = RotatingFileHandler(directory / "supervisor.log", maxBytes=262144, backupCount=1, encoding="utf-8")
-        logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
-        while True:
-            try:
-                ensure_service(port=arguments.port, directory=directory)
-            except Exception as error:
-                logging.warning("service_supervision_retry type=%s", type(error).__name__)
-            time.sleep(3)
     if arguments.ensure:
         print(json.dumps(ensure_service((arguments.project_file or [None])[0], arguments.port, directory=directory)))
         return

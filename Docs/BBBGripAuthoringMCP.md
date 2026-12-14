@@ -83,6 +83,12 @@ Rifle02 与 Rifle03 第一轮几何检查通过后，人工仍发现食指弯折
 
 ## 输入和动作
 
+### 保存供视觉修正的制作状态
+
+`save_draft` 将当前解写入同型号正式 Rig 和 LS 并烘焙握姿动画 供实际保存结果的彩色三视图检查。它允许几何检查未通过的制作状态保存 但不应用武器 DataAsset 配置 不标记人工通过。返回 `draftSaved=true` 和 `definitionModified=false` 同时保留实际 `validation` 失败项。已有配置引用该握姿动画时 动画文件更新仍会影响引用者 因此应在非 PIE 的制作窗口完成后续修正。
+
+视觉修正后重新 `solve` 和 `save`。制作状态带有 `validation.draftSaved` 标记 不得直接用于动作制作或人工 `accept`。数值通过的制作状态仍返回正式 `save` 下一步 确保武器配置真正应用。正式 `save` 的数值门槛及 `accept` 的人工审核要求保持有效。不得把制作状态保存当作完成验收。
+
 | 参数 | 用途 |
 | --- | --- |
 | `weapon_root` | 明确自有武器型号包目录，编辑范围限定到这一型号 |
@@ -289,9 +295,12 @@ Python 3.12.14 / NumPy 2.3.5
 
 Shotgun01用户主动调整挂接后明确选择两者共用。正式SpawnOffset平移回读[-8.772383773,3.707190574,-3.933614135]cm；左手IK补偿为[7.207152215,-2.846411012,-9.833188199]cm，右腕和左手IK旋转保持。新挂接及开火指骨成品应用成功，rightArmPreserved=true；原FireGrip通道摘要在共享步骤保持。已打开Shotgun03未开火LS继续人工流程，未运行PIE，无备份或兼容资产。
 
+
 2026-10-22：set_sequence_spawn_range 在出现帧之前显式写入隐藏键，避免布尔通道将首个 True 反向延伸到序列开头；返回 spawnKeys 供核验。LMG01 换弹旧弹匣采用 0=false、11=true、20=false，新弹匣采用 0=false、30=true、40=false。
 
+
 2026-10-23：修复 ManualAction 时间轴范围修复不彻底的问题。repair_timeline_range 先通过 AssetEditorSubsystem.close_all_editors_for_asset 关闭目标的完整资产编辑器，再重设有限视图/工作范围、保存并重新打开；仅 close_level_sequence 不能销毁原 Sequencer 的异常窗口状态。结果新增 closed_asset_editors，原有控制通道摘要与播放区间不变检查保留。两项专项回归通过；LMG01 旧换弹 LS 实际关闭、磁盘重载、重开后范围有限，再次关闭重开后鼠标拖至第32帧正常。本次未完成整个 UE 进程重启验证（共享宿主有并行资产迁移，shutdown_host 返回 HOST_BUSY）；不将资产重载等同于进程重启。UE5.8 的 MovieScene.h 将 ViewStart/ViewEnd/WorkStart/WorkEnd 标为 Transient，因此保存资产后的即时范围回读不能替代窗口重开验收。
+
 
 2026-10-23：ManualAction prepare_action 支持显式 native_offset_request，只为已有制作序列建立或选中原生 Additive Offset 段并锁定基础段；消费请求后立即返回，不刷新附件、不改公共底稿、不应用运行时动作。LMG01 的 LS_BBB_LMG_01_CharacterReload_Grip 已实际建立两段：基础及原生 Offset；零偏移导出位置差0cm，瞬态副本左手1cm探针位移1.000004707cm、右手0cm。正式层保持零偏移，原基础键保持。
 

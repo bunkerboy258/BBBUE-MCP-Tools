@@ -3023,7 +3023,7 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
 
         for animation_path in animation_paths:
             if not animation_path.startswith(
-                "/Game/BBBC_UA/Animation/RifleAnimsetPro/"
+                "/Game/_Project/Characters/Animation/OtherAnimation/RifleAnimsetPro/"
             ):
                 raise RuntimeError("动画不属于步枪重定向包: {}".format(animation_path))
 
@@ -3081,7 +3081,7 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
         dry_run: bool = True,
     ) -> str:
         """只处理 Lyra 动画目录中的动画序列和蒙太奇预览网格"""
-        allowed_folder_path = "/Game/BBBC_UA/Animation/Lyra"
+        allowed_folder_path = "/Game/_Project/Characters/Animation/OtherAnimation/Lyra"
         normalized_folder_path = folder_path.rstrip("/")
 
         if normalized_folder_path != allowed_folder_path:

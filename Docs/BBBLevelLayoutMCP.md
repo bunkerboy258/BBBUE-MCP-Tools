@@ -2,6 +2,8 @@
 
 所有操作要求明确 `expected_level` 与当前编辑器关卡一致，PIE 期间拒绝编辑和编辑器导航检查。
 
+- `level.trace_surfaces(expected_level, traces)` 是纯编辑器读操作，每次接受一至二千零四十八条 `{"start":[x,y,z],"end":[x,y,z]}` 世界坐标射线，单位厘米。固定 Visibility 通道和复杂碰撞，不绘图、不保存、不修改地图。返回 `world`、`trace_count` 与和输入同序等长的 `hits`；未命中为 `null`，阻挡命中包含 `blocking_hit:true`、`location`、`normal`、`distance`。位置与法线取真实 ImpactPoint/ImpactNormal，距离取真实 HitResult.Distance；不把无命中当成零高度，也不自动摆放物体。该入口按 `read/editor/observed` 注册，新增契约需要服务与宿主重新加载。源码 AST 通过；前台宿主两条探针实测返回地面位置 `[-17500,-19000,-2]`、法线 `[0,0,1]`、距离 `1002cm` 及空域 `null`，随后单批六百四十条布局射线全部命中 `z=-2cm`，零遗漏。未运行自动化套件。
+
 - `level.place_actor_from_class` 已可创建 `/Script/NavigationSystem.NavMeshBoundsVolume`；原生演员工厂生成有效的 200cm 立方刷体。设置其变换后回读实际范围。不要用空 Actor 或可视盒体冒充导航体积。
 - `level.refresh_navigation_bounds(expected_level, volume_paths)` 通知导航系统处理边界变更，返回真实体积范围与 `building_or_locked`。请求成功并不代表构建完成；使用下一个入口核验结果。
 - `level.inspect_navigation_route(expected_level, points, context_actor_path="", endpoint_tolerance_cm=100)` 对二至二百五十六个必经世界坐标逐段寻路。`points` 是厘米三元数组的数组。可明确指定 RecastNavMesh、Pawn 或 Controller 导航上下文，空值使用世界默认代理。只在导航就绪时执行；每段必须有效、非 partial、具有至少两个路径点且首尾误差不超容差，才能令 `all_segments_valid=true`。返回所有真实路径点、分段长度和当前 Recast 代理尺寸。线性关卡应同时查询起点到终点的全局最短路径和必经点分段路径，检查是否存在绕过必经区域的捷径。导航结果不能证明真实玩家通行或相机表现。

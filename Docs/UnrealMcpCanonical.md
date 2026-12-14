@@ -77,7 +77,7 @@
 
 ## 独立服务与编辑器接入
 
-常驻服务运行于当前用户会话，固定入口默认 `http://127.0.0.1:8000/mcp`。多项目使用 `/projects/<project_key>/mcp`，项目身份由 `mcp_host_registry.project_key` 计算。协议版本为 6，公开工具保持六项。
+常驻服务运行于当前用户会话，固定入口默认 `http://127.0.0.1:8000/mcp`。多项目使用 `/projects/<project_key>/mcp`，项目身份由 `mcp_host_registry.project_key` 计算。协议版本为 6，公开工具保持六项。该入口的 GET 返回 405，表示不提供服务端事件流；客户端继续用 POST 发送 JSON-RPC，并用 DELETE 结束会话。
 
 `Start-BBBMcpService.ps1 -ProjectPath <uproject> -InstallAtLogon` 配置登录启动与监督进程。监督进程持续核验服务；SDK 在本机连接失败时自动拉起已配置服务。直接 HTTP 客户端通过登录任务维持服务在线。
 

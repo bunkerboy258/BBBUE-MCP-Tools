@@ -140,7 +140,7 @@
 编辑器未运行时，先在 PowerShell 执行：
 
 ```powershell
-& E:\BBB_Evac\Scripts\MCP\Start-UE58OfficialMcpEditor.ps1
+& E:\BBB_Evac\Scripts\MCP\Start-BBBMcpEditor.ps1
 ```
 
 脚本只会复用当前项目的 `UnrealEditor.exe`，或以 `-ModelContextProtocolStartServer -NullRHI` 启动一个隐藏窗口的 UE5.8 编辑器；随后等待 `http://127.0.0.1:8000/mcp` 监听，并输出 PID 与端点。脚本不会关闭已有编辑器，不会启动自定义服务。

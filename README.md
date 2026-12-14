@@ -1,12 +1,34 @@
 # BBBUE MCP Tools
 
+资产依赖检查增加管理引用缺失清单。Python 语法检查通过，注册表覆盖范围以调用方实际回读为准。
+
+单包迁移支持无引用的异名纹理和独立构建数据。异名纹理与孤立构建包已通过 UE 5.9 回读。已移地图的独立构建数据仅允许同产品内相对位置归位，未执行自动化测试。
+
+分区迁移新增失败输出清理，核验原关卡、目标缺失、精确摘要和组外引用。原生模块已通过 UE 5.9 编译。
+
+包路径校验接受原包名中的加号，供第三方贴图注册表检查使用。
+
+合并后回读和保存确切目标，已完成 UE 5.9 的 499 包恢复，未保存包为零。
+
+混合迁移恢复核对保存摘要及批次范围，已回读 14 包角色和 46 包第三方资源。包检查单列管理引用。
+
+资产迁移按实际包扩展名保存与回读。UE 5.9 已完成含 3 张地图的 25 包混合批次恢复，旧包、重定向器与未保存项均已清空。
+
+2026-12-11 完成 UE 5.9 正式版（`CL=61469031`）全量官方 Toolsets 适配：移除已下线的 `WidgetAnimationToolset` 合约残留，接入 `AnimBlueprintDslToolset`（`anim_blueprint_dsl.*` 动画蓝图 DSL 读写与 `verified_save`）、`LiveCodingToolset`、`PhysicsAssetToolset`、`NavMeshToolset`、`RewindDebuggerToolset`、`InputToolset`、`CheatsToolset`、`GameplayTagsToolset`、`ConfigSettingsToolset`、`GeometryTools`、`UndoHistoryToolset`、`CsvProfilerToolset`、`PluginToolset`（只读）、`BehaviorTreeToolset`、`EnvironmentQueryToolset`、`TextureGraphTools`、`BlueprintDiffTools`、`SequencerAnimMixerTools`、`IKRig`/`IKRetargeter` 与 `SkeletalMeshEditorSubsystem` 等 UE 5.9 正式版官方工具集，并保持 `FileSystemToolset`/`ShellToolset`/`PythonScriptingTools` 禁用。实机目录扩展至 2,504 项工具且零范围契约错误，新增 `Tests/test_ue59_official_toolsets.py` 回归检查并在真实 UE 5.9 正式版共享宿主完成发现与调用验证。
+
+批次恢复按环境读取，批次查询按 ID 和归属直查，守护循环仅加载探活入口。同一数据库副本恢复读取约 1995 ms 降至 34 ms，常驻 20 MB 门槛仍待达成。
+
 2026-12-05 关卡演员可按完整类路径和对象路径预览与删除。已在 BBBTest 保存并回读 12 个非触发刷怪模块的移除结果。
+
+2026-12-03 导演区域可配置一次性铺怪数量。静态网格工具可预览或压低局部选框内的顶点。
 
 隧道地形编辑同时支持恢复净空上方的山体和清理车道净空内的地形遮挡。批量表面射线回传演员及组件，可辨认编辑器拾取辅助和实际地形。
 
 关卡编辑增加原始植被实例批量恢复和隧道洞口上方遮罩恢复。已在 Level_1 回读 10 个分区的 168,870 个实例，并在重开关卡后确认两处洞口上方的遮罩修复。
 
 外部 Actor 包按引擎分配的包名保存。父目录、关卡和其它脏包均不在此次写入范围内。已在 Level_1 的通信塔与灯组上逐包验证保存、释放占用并从磁盘回读。共享编辑器支持在同一批次保存新增的场景物件和大纲文件夹。
+
+关卡导演工具 `monster_director.configure_layout` 可按 Actor 标签更新玩法模块，绑定触发区域、烘焙导演并保存指定外部包。导航重建返回实际瓦片数。参数见 [关卡导演工具](Docs/BBBMonsterDirectorMCP.md)。
 
 2026-12-02 六个公共入口支持按名称精确发现。弹窗补参返回实际缺失字段，批次多项校验保留需要查询的工具契约。19 项隔离响应检查通过。
 
@@ -255,6 +277,16 @@ GPU 分析改为 prepare、等待至少 60 帧、连续 capture、最后 restore
 
 2026-12-03 `editor.configure_pbr_neutral_tonemapper` 在指定自有包内构建替换色调映射的后处理材质。适用于 sRGB 工作色域和 SDR 输出，使用引擎已预曝光的 HDR 场景和 Bloom。BBB_Evac 前台宿主独立回读后处理域和替换位置。算法见 [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping/tree/main/PBR_Neutral)。
 
+2026-12-04 `level.rebuild_existing_hlod` 在当前自有普通关卡中重建失效的既有 HLOD 代理。请求指定关卡包。保留原分簇与切换距离，原生验证后保存地图及涉及的代理包。返回簇数、重建数和源网格、代理网格三角面总数。先用 `level.inspect_level_build` 核对源图，在打包地图中用 `r.HLOD.ListUnbuilt` 复核。
+
 2026-12-05 独立守护程序由 `Scripts/MCP/Native/BBBMcpSupervisor.cpp` 实现，使用本地 TCP 健康检查，每三秒核对服务身份和协议，异常时调用同一服务启动入口。`Scripts/MCP/Build-BBBMcpNative.ps1` 构建正式程序，`Start-BBBMcpService.ps1 -InstallAtLogon` 登记原生计划任务。原生守护已部署，8 项定向检查通过，覆盖健康响应、错误协议、畸形和超大响应、参数及带中文和空格路径的恢复启动。守护工作集约 5.1 MB，私有提交量约 0.7 MB。服务本体和控制台的整体空闲 20 MB 目标仍未完成验收。`Scripts/MCP/Clear-BBBMcpMemoryBuild.ps1 -WhatIf` 预览本次候选构建清理，实际执行前核对固定路径、SHA256、链接属性及运行状态，只删除本次候选程序与空目录。
 
 2026-12-05 清理脚本改为带 BOM 的 UTF-8，修复 Windows PowerShell 5.1 按本地编码误读中文导致的解析失败。已使用 Windows PowerShell 5.1 执行 -WhatIf 核验。
+
+单个同名骨架或骨骼网格可使用 move_assets_batch 的 defer_referencers=true，先预检，再执行。仅保存目标和临时重定向。必须按 pending_referencers 分批重存，核对旧引用清零后清理重定向。依赖检查以 integrity_ok 表示完整性，缺失项随正常只读结果返回。已通过脚本语法检查，原生执行需项目编辑器支持。
+
+UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把普通包引用计作管理引用。分区迁移在清理源图前比较磁盘 Actor GUID、世界归属、数据层和 HLOD 层。Lyra 和 RifleAnimsetPro 预览工具仅允许新 OtherAnimation 对应来源目录。骨骼网格和骨架分批迁移已在 UE 5.9 保存并回读两个目标，引用修复需另行核验。
+
+迁移恢复可核对原批次保存的源摘要、实际音频对象和正式目标，使用引擎清理无引用的 SoundWave_0 残留。UE 5.9 混合批次已回读 80 个目标，含 7 个音频残留的旧包和引用均已清零。
+
+分区关卡维护请先读 Docs/BBBAssetMaintenanceMCP.md。可用 assets.check_editor_map 打开并检查指定地图，用 assets.inspect_map_meshes 对照外部包与当前组件。删除地图、核对缺失软引用与处理空数据层重复均须先预检。媒体 UI 材质创建须显式传 uv_offset 和 uv_scale，完整画面使用 [0, 0] 和 [1, 1]。

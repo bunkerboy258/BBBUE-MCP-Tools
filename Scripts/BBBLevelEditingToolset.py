@@ -1,5 +1,6 @@
 import json
 import math
+import os
 
 import unreal
 
@@ -200,6 +201,20 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
             world, actors, cluster_label, draw_distance, source_lod)))
         if not result.get('success'):
             raise RuntimeError(result.get('error', '原生 HLOD 构建失败'))
+        return json.dumps(result, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def rebuild_existing_hlod(expected_level: str) -> str:
+        """重建当前普通关卡已有失效 HLOD 代理，保留分簇与切换距离并保存"""
+        from BBBAssetWritePolicy import require_write_access
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if world is None or world.get_path_name().split('.', 1)[0] != expected_level or not expected_level.startswith('/Game/_Project/'):
+            raise RuntimeError('需要明确的当前自有关卡')
+        require_write_access(world)
+        result = json.loads(str(unreal.BBBLevelBuildEditorLibrary.rebuild_existing_hlod(world)))
+        if not result.get('success'):
+            raise RuntimeError(result.get('error', '重建已有 HLOD 失败'))
         return json.dumps(result, ensure_ascii=False)
 
     @mcp_tool
@@ -584,139 +599,7 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
         return json.dumps({"actor": actor.get_path_name(), "level": asset_path, "saved": True,
             "location": [actual.x, actual.y, actual.z], "rotation": list(rotation)}, ensure_ascii=False)
 
-    @mcp_tool
-    @staticmethod
-    def configure_mass_display_spawners(
-        expected_level: str,
-        source_spawner_path: str,
-        config_paths: list[str],
-        center: list[float],
-        spacing: float,
-        radius: float,
-    ) -> str:
-        """
-        /**
-         * 在 BBBTest 保存十种出生配置各一只的统一生成入口
-         * @param expected_level\t明确的 BBBTest 包路径
-         * @param source_spawner_path\t当前关卡的统一生成入口
-         * @param config_paths\t十个独立 BBBMonsterSpawnDefinition 资产
-         * @param center\t展示中心的有限坐标
-         * @param spacing\t展示间距厘米
-         * @param radius\t每个入口的候选圆盘半径
-         * @return 已保存入口路径 不修改出生规则资产
-         */
-        """
-        from BBBAssetWritePolicy import require_write_access
-        require_write_access()
-        if expected_level != "/Game/_Project/Maps/BBBTest":
-            raise RuntimeError("仅允许配置 BBBTest")
-        if len(config_paths) != 10 or len(set(config_paths)) != 10:
-            raise RuntimeError("必须提供十个互不重复的出生配置")
-        if len(center) != 3 or any(not math.isfinite(value) for value in center):
-            raise RuntimeError("展示中心无效")
-        if not 100 <= spacing <= 500 or not 0 <= radius <= 100:
-            raise RuntimeError("展示间距或半径超出范围")
-        if unreal.EditorLevelLibrary.get_pie_worlds(False):
-            raise RuntimeError("持久关卡编辑必须停止 PIE")
-        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-        source = unreal.find_object(None, source_spawner_path)
-        if world is None or world.get_path_name().split(".", 1)[0] != expected_level:
-            raise RuntimeError("当前地图不匹配")
-        if not isinstance(source, unreal.BBBMonsterSpawnerPresentationActor) or source.get_world() != world:
-            raise RuntimeError("源对象不是当前地图的统一生成入口")
-        assets = [unreal.load_asset(path) for path in config_paths]
-        if any(not isinstance(asset, unreal.BBBMonsterSpawnDefinition) for asset in assets):
-            raise RuntimeError("必须使用统一出生配置资产")
-        subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-        created = []
-        for index, asset in enumerate(assets):
-            duplicates = subsystem.duplicate_actors([source], world, unreal.Vector(0.0, 0.0, 0.0))
-            if len(duplicates) != 1:
-                raise RuntimeError("创建统一生成入口失败")
-            actor = duplicates[0]
-            created.append(actor)
-            actor.set_editor_property("Definition", asset)
-            actor.set_editor_property("Count", 1)
-            region = actor.get_editor_property("Region")
-            region.set_editor_property("Shape", unreal.BBBMonsterSpawnRegionShape.DISK)
-            region.set_editor_property("Extent", unreal.Vector(max(1.0, radius), max(1.0, radius), 600.0))
-            actor.set_editor_property("Region", region)
-            actor.set_actor_location(unreal.Vector(center[0], center[1] + (index - 4.5) * spacing, center[2]), False, True)
-            actor.set_actor_label("BBB_Showcase_Zombie_" + asset.get_name().removeprefix("DA_BBBMonsterSpawn_"))
-        if not unreal.EditorLevelLibrary.save_current_level():
-            raise RuntimeError("保存展示入口失败 已建立对象保持可检查")
-        return json.dumps({"level": expected_level, "spawners": [actor.get_path_name() for actor in created], "saved": True}, ensure_ascii=False)
 
-    @mcp_tool
-    @staticmethod
-    def spawn_pie_mass_display(
-        spawner_path: str,
-        config_paths: list[str],
-        center: list[float],
-        radius: float,
-    ) -> str:
-        """
-        /**
-         * 在房主 PIE 通过统一出生处理各提交一只临时展示小怪
-         * @param spawner_path\t当前 PIE 的统一生成入口 用于确定世界与请求模板
-         * @param config_paths\t一至二十个独立 BBBMonsterSpawnDefinition 资产
-         * @param center\t展示圆周的有限世界中心
-         * @param radius\t圆周半径 多只展示至少一百厘米
-         * @return 已提交请求入口 实际数量须读取 ReadCreatedCount 不保存资产
-         */
-        """
-        if not 1 <= len(config_paths) <= 20 or len(set(config_paths)) != len(config_paths):
-            raise RuntimeError("必须提供一至二十个互不重复的出生配置")
-        if len(center) != 3 or any(not math.isfinite(value) for value in center):
-            raise RuntimeError("展示中心无效")
-        if not math.isfinite(radius) or not 0 <= radius <= 2000 or (len(config_paths) > 1 and radius < 100):
-            raise RuntimeError("展示圆周半径无效")
-        source = unreal.find_object(None, spawner_path)
-        if not isinstance(source, unreal.BBBMonsterSpawnerPresentationActor) or source.get_world() not in unreal.EditorLevelLibrary.get_pie_worlds(False):
-            raise RuntimeError("目标必须是当前 PIE 的统一生成入口")
-        if not source.has_authority():
-            raise RuntimeError("展示请求必须投给房主")
-        assets = [unreal.load_asset(path) for path in config_paths]
-        if any(not isinstance(asset, unreal.BBBMonsterSpawnDefinition) for asset in assets):
-            raise RuntimeError("必须使用统一出生配置资产")
-        world = source.get_world()
-        created = []
-        fields = ("Pool", "CandidateCount", "CandidatesPerFrame", "CreatesPerFrame", "MaxObservers",
-                  "MinPlayerDistance", "MinSpacing", "GroundTraceDistance", "bRequirePath", "bAvoidVisible",
-                  "Seed", "bRandomYaw", "FixedYaw")
-        try:
-            for index, asset in enumerate(assets):
-                angle = index * math.tau / len(assets)
-                location = unreal.Vector(center[0] + math.cos(angle) * radius, center[1] + math.sin(angle) * radius, center[2])
-                transform = unreal.Transform(location=location)
-                actor = unreal.BBBBlueprintEditorLibrary.begin_transient_pie_actor(world, unreal.BBBMonsterSpawnerPresentationActor.static_class(), transform)
-                if actor is None:
-                    raise RuntimeError("临时展示入口创建失败")
-                created.append(actor)
-                settings = unreal.new_object(unreal.BBBMonsterSpawnDefinition, outer=actor)
-                for name in fields:
-                    settings.set_editor_property(name, asset.get_editor_property(name))
-                settings.set_editor_property("bAvoidVisible", False)
-                settings.set_editor_property("MinPlayerDistance", 0.0)
-                settings.set_editor_property("Seed", 12345 + index)
-                actor.set_editor_property("Definition", settings)
-                actor.set_editor_property("EntityConfig", source.get_editor_property("EntityConfig"))
-                actor.set_editor_property("Count", 1)
-                actor.set_editor_property("bAutoStart", False)
-                region = actor.get_editor_property("Region")
-                region.set_editor_property("Shape", unreal.BBBMonsterSpawnRegionShape.DISK)
-                region.set_editor_property("Extent", unreal.Vector(20.0, 20.0, 600.0))
-                actor.set_editor_property("Region", region)
-                unreal.BBBBlueprintEditorLibrary.finish_transient_pie_actor(actor, transform)
-                if not actor.start_spawning():
-                    raise RuntimeError("临时展示请求未提交")
-        except Exception:
-            for actor in created:
-                actor.destroy_actor()
-            raise
-        return json.dumps({"world": world.get_path_name(), "requested": len(assets),
-                           "spawners": [actor.get_path_name() for actor in created],
-                           "note": "仅临时展示规则关闭可见性和安全距离 仍检查导航 地面 空间 间距与路径 不修改正式资产"}, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
@@ -1306,6 +1189,36 @@ class BBBLevelEditingToolset(unreal.ToolsetDefinition):
                            'ortho_width_cm': component.get_editor_property('ortho_width'),
                            'view_mode': str(actual), 'location_cm': list(location), 'rotation_deg': list(rotation),
                            'exact_camera_view': level.get_exact_camera_view(key)}, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def open_saved_level(asset_path: str) -> str:
+        """
+        /**
+         * 在编辑器中打开已保存的自有关卡 不进入游戏 不保存
+         * @param asset_path	项目关卡包路径
+         * @return 打开后的世界包路径
+         */
+        """
+        if unreal.EditorLevelLibrary.get_pie_worlds(False):
+            raise RuntimeError("游戏运行期间禁止打开关卡")
+        if not asset_path.startswith("/Game/_Project/") or "." in asset_path or ".." in asset_path:
+            raise RuntimeError("只打开项目内已保存关卡")
+        filename = os.path.join(unreal.Paths.project_content_dir(), asset_path[len("/Game/"):] + ".umap")
+        if not os.path.isfile(filename):
+            raise RuntimeError("磁盘上没有这个关卡")
+        dirty = list(unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages())
+        dirty.extend(unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages())
+        if dirty:
+            raise RuntimeError("有未保存内容 拒绝切换关卡")
+        editor = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+        if not editor.load_level(asset_path):
+            raise RuntimeError("关卡没有打开")
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        opened = world.get_path_name().split(".", 1)[0]
+        if opened != asset_path:
+            raise RuntimeError("打开的关卡与目标不一致")
+        return json.dumps({"level": opened, "pie": False}, ensure_ascii=False)
 
 
 _registration = Registration([BBBLevelEditingToolset])

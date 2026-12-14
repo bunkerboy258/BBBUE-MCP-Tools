@@ -1,4 +1,5 @@
 import json
+import math
 import os
 
 import unreal
@@ -63,6 +64,47 @@ class BBBRigidPartToolset(unreal.ToolsetDefinition):
         result = str(unreal.BBBBlueprintEditorLibrary.inspect_static_mesh_geometry(meshes))
         if result.startswith("失败"):
             raise RuntimeError(result)
+        return result
+
+    @mcp_tool
+    @staticmethod
+    def scale_static_mesh_region_height(mesh_path: str, bounds: list[float], pivot_z: float, scale_z: float, apply: bool) -> str:
+        """
+        /**
+         * @param mesh_path 明确的自有静态网格包路径
+         * @param bounds 按局部最小XYZ及最大XYZ排列的选框数组 每框六项
+         * @param pivot_z 保持不动的高度基准
+         * @param scale_z 基准以上的高度倍率 介于零和一之间
+         * @param apply 是否修改并保存 网格有未保存改动时拒绝
+         * @return 命中的顶点数量与稍后可回读的保存结果
+         */
+        """
+        values = [float(value) for value in bounds]
+        if len(values) not in range(6, 49, 6) or not all(math.isfinite(value) for value in values):
+            raise RuntimeError("网格选框需要一至八组有限的六元坐标")
+        if not mesh_path.startswith("/Game/_Project/"):
+            raise RuntimeError("只允许编辑项目自有静态网格")
+
+        boxes = []
+        for start in range(0, len(values), 6):
+            minimum = values[start:start + 3]
+            maximum = values[start + 3:start + 6]
+            if any(low >= high for low, high in zip(minimum, maximum)):
+                raise RuntimeError("每个选框的最小坐标必须小于最大坐标")
+            box = unreal.Box(unreal.Vector(*minimum), unreal.Vector(*maximum))
+            box.set_editor_property("is_valid", True)
+            boxes.append(box)
+
+        mesh = unreal.load_asset(mesh_path)
+        if not isinstance(mesh, unreal.StaticMesh):
+            raise RuntimeError("目标必须是静态网格")
+        if apply:
+            require_write_access(mesh)
+        result = str(unreal.BBBBlueprintEditorLibrary.scale_static_mesh_region_height(mesh, boxes, pivot_z, scale_z, apply))
+        if result.startswith("失败"):
+            raise RuntimeError(result)
+        if apply and not unreal.EditorAssetLibrary.save_loaded_asset(mesh, True):
+            raise RuntimeError("网格高度调整后保存失败")
         return result
 
     @mcp_tool

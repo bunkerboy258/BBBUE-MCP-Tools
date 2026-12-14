@@ -35,6 +35,65 @@ def _distance(first, second):
     return (first - second).length()
 
 
+def _retarget_sequence_contract(animation):
+    import BBBAnimationCurveTools
+
+    model = animation.data_model_interface
+    tracks = [str(name) for name in model.get_bone_track_names()]
+    root_name = next((name for name in tracks if name.casefold() == "root"), None)
+    if root_name is None:
+        raise RuntimeError("动画缺少根骨轨道: " + animation.get_path_name())
+    root_keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(animation, root_name)
+    if not root_keys:
+        raise RuntimeError("动画根骨轨道为空: " + animation.get_path_name())
+    properties = (
+        "enable_root_motion",
+        "force_root_lock",
+        "root_motion_root_lock",
+        "additive_anim_type",
+        "ref_pose_type",
+        "ref_pose_seq",
+        "rate_scale",
+        "interpolation",
+        "compression_error_threshold_scale",
+        "curve_compression_settings",
+        "bone_compression_settings",
+    )
+    return {
+        "properties": {name: animation.get_editor_property(name) for name in properties},
+        "curves": BBBAnimationCurveTools._curve_values(animation),
+        "tracks": tracks,
+        "root": [(tuple(transform.translation.to_tuple()), tuple(transform.rotation.to_tuple())) for transform in root_keys],
+        "length": animation.get_play_length(),
+        "notifies": len(unreal.AnimationLibrary.get_animation_notify_events(animation)),
+        "markers": len(unreal.AnimationLibrary.get_animation_sync_markers(animation)),
+        "transform_curves": len(unreal.AnimationLibrary.get_animation_curve_names(animation, unreal.RawCurveTrackTypes.RCT_TRANSFORM)),
+    }
+
+
+def _root_track_delta(before, after, asset_path):
+    if len(before) != len(after):
+        raise RuntimeError("根骨关键帧数量改变: " + asset_path)
+    largest_position = 0.0
+    largest_rotation = 0.0
+    for first, second in zip(before, after):
+        largest_position = max(largest_position, math.dist(first[0], second[0]))
+        first_norm = math.sqrt(sum(value * value for value in first[1]))
+        second_norm = math.sqrt(sum(value * value for value in second[1]))
+        if first_norm < 0.999 or second_norm < 0.999:
+            raise RuntimeError("根骨四元数无效: " + asset_path)
+        dot = abs(sum(left * right for left, right in zip(first[1], second[1]))) / (first_norm * second_norm)
+        largest_rotation = max(largest_rotation, math.degrees(2.0 * math.acos(min(1.0, dot))))
+    return {"positionCm": largest_position, "rotationDegrees": largest_rotation}
+
+
+def _compare_root_tracks(before, after, asset_path):
+    delta = _root_track_delta(before, after, asset_path)
+    if delta["positionCm"] > 0.01 or delta["rotationDegrees"] > 0.01:
+        raise RuntimeError("根骨轨道偏差超过 0.01 厘米或 0.01 度: " + asset_path + " " + str(delta))
+    return delta
+
+
 @unreal.uclass()
 class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
     """/** 核验动画姿势并准备独立根运动重定向资产 */"""
@@ -56,6 +115,7 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
     @mcp_tool
     @staticmethod
     def retarget_sequences(source_paths: list[str], retargeter_path: str, target_folder: str, overwrite: bool = False,
+                           reference_content_directory: str = "", reference_skeleton_path: str = "", dry_run: bool = False,
                            preserve_target_metadata: bool = False) -> str:
         """
         /**
@@ -63,18 +123,26 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
          * @param retargeter_path 已核验的重定向器
          * @param target_folder 自有资产目标目录
          * @param overwrite 是否重建同名目标 现有目标必须已签出或打开添加
+         * @param reference_content_directory 外部来源 Content 目录 空值读取本项目
+         * @param reference_skeleton_path 外部来源的骨架包路径
+         * @param dry_run 只核对来源与旧目标 不写入
          * @param preserve_target_metadata 原位更新旧目标骨轨并保留其动画数据
-         * @return 官方批量重定向创建并保存的资产
+         * @return 官方批量重定向结果与逐条元数据核验
          */
         """
         if preserve_target_metadata:
             if not overwrite:
                 raise RuntimeError("原位替换需要 overwrite")
             import importlib
+            if reference_content_directory:
+                import BBBAnimationRecoveryTools
+                return json.dumps(importlib.reload(BBBAnimationRecoveryTools).preview_retarget(source_paths, retargeter_path,
+                                  target_folder + '/' + source_paths[0].rsplit('/', 1)[1], not dry_run,
+                                  reference_content_directory, reference_skeleton_path), ensure_ascii=False)
             import BBBRetargetInPlaceBatch
-            return importlib.reload(BBBRetargetInPlaceBatch).run(source_paths, retargeter_path, target_folder, False)
+            return importlib.reload(BBBRetargetInPlaceBatch).run(source_paths, retargeter_path, target_folder, dry_run)
         from BBBAssetWritePolicy import require_asset_write
-        if not source_paths or len(set(source_paths)) != len(source_paths):
+        if not source_paths or len(source_paths) > 32 or len(set(source_paths)) != len(source_paths):
             raise RuntimeError("源动画不能为空或重复")
         if not target_folder.startswith("/Game/_Project/") or target_folder.endswith("/"):
             raise RuntimeError("目标必须为自有资产目录")
@@ -85,14 +153,38 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
         if not source_mesh or not target_mesh:
             raise RuntimeError("重定向器缺少源或目标网格")
         registry = unreal.AssetRegistryHelpers.get_asset_registry()
+        reference_sources = []
+        if reference_content_directory:
+            if not reference_skeleton_path.startswith("/Game/"):
+                raise RuntimeError("外部来源必须提供骨架包路径")
+            inspection = json.loads(unreal.BBBMotionMatchingEditorLibrary.inspect_configuration(
+                reference_content_directory, [reference_skeleton_path]))
+            if not inspection.get("objects"):
+                raise RuntimeError("外部来源骨架预加载失败: " + str(inspection)[:500])
+            reference_sources = list(unreal.BBBMotionMatchingEditorLibrary.load_reference_animation_sequences(
+                reference_content_directory, source_paths))
+            if len(reference_sources) != len(source_paths):
+                raise RuntimeError("外部来源加载数量不一致")
         sources = []
         existing = []
         destinations = []
         expected = []
-        for path in source_paths:
-            animation = _asset(path, unreal.AnimSequence)
+        contracts = {}
+        preflight = []
+        for index, path in enumerate(source_paths):
+            animation = reference_sources[index] if reference_sources else _asset(path, unreal.AnimSequence)
             if animation.get_editor_property("skeleton") != source_mesh.get_editor_property("skeleton"):
-                raise RuntimeError("源动画与源网格骨架不同: " + path)
+                if not reference_content_directory:
+                    raise RuntimeError("源动画与源网格骨架不同: " + path)
+                source_pose = unreal.AnimPoseExtensions.get_reference_pose(animation.get_editor_property("skeleton"))
+                mesh_pose = unreal.AnimPoseExtensions.get_reference_pose(source_mesh.get_editor_property("skeleton"))
+                source_bones = [str(name) for name in unreal.AnimPoseExtensions.get_bone_names(source_pose)]
+                mesh_bones = [str(name) for name in unreal.AnimPoseExtensions.get_bone_names(mesh_pose)]
+                if source_bones != mesh_bones:
+                    raise RuntimeError("外部来源与预览网格骨骼顺序不同: " + path + " 来源=" + str(len(source_bones))
+                                       + " 预览=" + str(len(mesh_bones)) + " 来源独有=" + str(sorted(set(source_bones) - set(mesh_bones))[:12])
+                                       + " 预览独有=" + str(sorted(set(mesh_bones) - set(source_bones))[:12])
+                                       + " 首项=" + str(list(zip(source_bones, mesh_bones))[:8]))
             target = target_folder + "/" + animation.get_name()
             if target == path or target in expected:
                 raise RuntimeError("目标存在命名冲突: " + target)
@@ -100,33 +192,100 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
             if unreal.EditorAssetLibrary.does_asset_exist(target):
                 if not overwrite:
                     raise RuntimeError("目标已存在 未授权覆盖: " + target)
-                existing.append(_asset(target, unreal.AnimSequence))
+                old = _asset(target, unreal.AnimSequence)
+                existing.append(old)
+                contract = _retarget_sequence_contract(old)
+                source_contract = _retarget_sequence_contract(animation)
+                if abs(contract["length"] - source_contract["length"]) > 0.00001:
+                    raise RuntimeError("来源与旧目标时长不同: " + target)
+                if contract["curves"] != source_contract["curves"]:
+                    raise RuntimeError("来源与旧目标浮点曲线不同: " + target)
+                if contract["notifies"] or contract["markers"] or contract["transform_curves"]:
+                    raise RuntimeError("旧目标含需单独保留的通知 标记或非浮点曲线: " + target)
+                contracts[target] = contract
+                preflight.append({"asset": target, "rootKeys": len(contract["root"]), "curves": len(contract["curves"]),
+                                  "notifies": contract["notifies"], "markers": contract["markers"]})
             else:
                 destinations.append(target)
             data = registry.get_asset_by_object_path(unreal.Name(animation.get_path_name()))
             if not data.is_valid():
                 raise RuntimeError("源动画注册信息无效: " + path)
             sources.append(data)
+        if dry_run:
+            return json.dumps({"dryRun": True, "assets": preflight, "reference": bool(reference_content_directory)}, ensure_ascii=False)
         require_asset_write(existing, destinations)
         inputs = unreal.IKRetargetBatchOperationInputs()
         inputs.assets_to_retarget = sources
         inputs.source_mesh = source_mesh
         inputs.target_mesh = target_mesh
         inputs.ik_retarget_asset = retargeter
-        inputs.target_path = target_folder
+        temporary_folder = "/Game/_Project/Characters/BBBC_UA/Animation/OtherAnimation/GameAnimationSample/RetargetBatchWorking" if existing else target_folder
+        inputs.target_path = temporary_folder
         inputs.include_referenced_assets = False
-        inputs.overwrite_existing_files = overwrite
+        inputs.overwrite_existing_files = False
         inputs.retain_additive_flags = True
-        results = unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)
+        if reference_content_directory:
+            mounted = list(unreal.BBBRetargetReferenceSession.begin_reference_retarget_session(
+                reference_content_directory, reference_skeleton_path, source_paths))
+            if len(mounted) != len(source_paths):
+                raise RuntimeError("外部来源持久挂载失败")
+            inputs.assets_to_retarget = [registry.get_asset_by_object_path(unreal.Name(asset.get_path_name())) for asset in mounted]
+            if any(not item.is_valid() for item in inputs.assets_to_retarget):
+                unreal.BBBRetargetReferenceSession.end_reference_retarget_session()
+                raise RuntimeError("外部来源挂载注册信息无效")
+        try:
+            results = unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)
+        finally:
+            if reference_content_directory and not unreal.BBBRetargetReferenceSession.end_reference_retarget_session():
+                raise RuntimeError("外部来源挂载未正常关闭")
         created = [str(result.package_name) for result in results]
-        if sorted(created) != sorted(expected):
+        baked_expected = [temporary_folder + "/" + path.rsplit("/", 1)[-1] for path in expected]
+        if sorted(created) != sorted(baked_expected):
             raise RuntimeError("重定向输出与明确目标不一致: " + str(created))
-        for path in created:
-            asset = _asset(path, unreal.AnimSequence)
-            asset.set_preview_skeletal_mesh(target_mesh)
-            if not unreal.EditorAssetLibrary.save_loaded_asset(asset, False):
-                raise RuntimeError("重定向动画保存失败: " + path)
-        return json.dumps({"saved": created, "mesh": target_mesh.get_path_name()}, ensure_ascii=False)
+        verified = []
+        try:
+            for target, baked_path in zip(expected, baked_expected):
+                baked = _asset(baked_path, unreal.AnimSequence)
+                if target in contracts:
+                    import BBBAnimationTrajectoryTools
+
+                    old = contracts[target]
+                    before_copy = _retarget_sequence_contract(baked)
+                    if before_copy["tracks"] != old["tracks"] or abs(before_copy["length"] - old["length"]) > 0.00001:
+                        raise RuntimeError("烘焙骨轨或时长与旧目标不同: " + target)
+                    if before_copy["curves"] != old["curves"]:
+                        import BBBAnimationCurveTools
+                        BBBAnimationCurveTools.copy(target, [baked_path], False)
+                        before_copy = _retarget_sequence_contract(baked)
+                        if before_copy["curves"] != old["curves"]:
+                            raise RuntimeError("临时烘焙浮点曲线无法恢复旧目标语义: " + target)
+                    baked_root_delta = _root_track_delta(old["root"], before_copy["root"], target)
+                    baked.modify()
+                    for name, value in old["properties"].items():
+                        baked.set_editor_property(name, value)
+                    baked.set_editor_property("ref_frame_index", _asset(target, unreal.AnimSequence).get_editor_property("ref_frame_index"))
+                    unreal.AnimationLibrary.remove_all_animation_notify_tracks(baked)
+                    BBBAnimationTrajectoryTools.replace_tracks(target, "{}", baked_path, True)
+                    actual = _retarget_sequence_contract(_asset(target, unreal.AnimSequence))
+                    if actual["properties"] != old["properties"] or actual["curves"] != old["curves"]:
+                        raise RuntimeError("旧目标属性或浮点曲线未保留: " + target)
+                    if actual["tracks"] != old["tracks"] or abs(actual["length"] - old["length"]) > 0.00001:
+                        raise RuntimeError("旧目标骨轨或时长未保留: " + target)
+                    if actual["notifies"] or actual["markers"]:
+                        raise RuntimeError("旧目标通知或同步标记改变: " + target)
+                    preserved_root_delta = _compare_root_tracks(old["root"], actual["root"], target)
+                    verified.append({"asset": target, "bakedRootDelta": baked_root_delta,
+                                     "preservedRootDelta": preserved_root_delta, "curveCount": len(actual["curves"])})
+                else:
+                    baked.set_preview_skeletal_mesh(target_mesh)
+                    if not unreal.EditorAssetLibrary.save_loaded_asset(baked, False):
+                        raise RuntimeError("重定向动画保存失败: " + baked_path)
+        finally:
+            if existing:
+                for baked_path in baked_expected:
+                    if unreal.EditorAssetLibrary.does_asset_exist(baked_path) and not unreal.EditorAssetLibrary.delete_asset(baked_path):
+                        raise RuntimeError("临时烘焙动画删除失败: " + baked_path)
+        return json.dumps({"saved": expected, "mesh": target_mesh.get_path_name(), "verified": verified}, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
@@ -318,6 +477,50 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def set_retarget_pose_bone_rotations(asset_path: str, skeleton_side: str, rotations_json: str) -> str:
+        """Set absolute bone rotation offsets in the current source or target retarget pose."""
+        from BBBAssetWritePolicy import require_asset_write
+
+        if not asset_path.startswith("/Game/_Project/"):
+            raise RuntimeError("重定向器必须是自有资产")
+        if skeleton_side not in {"source", "target"}:
+            raise RuntimeError("skeleton_side 必须为 source 或 target")
+        rotations = json.loads(rotations_json)
+        if not isinstance(rotations, dict) or not rotations:
+            raise RuntimeError("rotations_json 必须是非空骨骼到四元数对象")
+        retargeter = _asset(asset_path, unreal.IKRetargeter)
+        require_asset_write([retargeter])
+        controller = unreal.IKRetargeterController.get_controller(retargeter)
+        side = unreal.RetargetSourceOrTarget.SOURCE if skeleton_side == "source" else unreal.RetargetSourceOrTarget.TARGET
+        mesh = controller.get_preview_mesh(side)
+        if mesh is None:
+            raise RuntimeError("重定向器缺少预览网格")
+        reference = unreal.AnimPoseExtensions.get_reference_pose(mesh.get_editor_property("skeleton"))
+        actual_names = {str(name).casefold(): str(name) for name in unreal.AnimPoseExtensions.get_bone_names(reference)}
+        updates = []
+        for name, values in rotations.items():
+            if not isinstance(name, str) or not isinstance(values, list) or len(values) != 4:
+                raise RuntimeError("骨骼或四元数格式无效")
+            actual = actual_names.get(name.casefold())
+            if actual is None:
+                raise RuntimeError("骨骼或四元数无效: " + name)
+            numbers = [float(value) for value in values]
+            if not all(math.isfinite(value) for value in numbers) or abs(sum(value * value for value in numbers) - 1.0) > 0.001:
+                raise RuntimeError("四元数必须为有限单位旋转: " + name)
+            updates.append((actual, unreal.Quat(*numbers)))
+        retargeter.modify()
+        for name, rotation in updates:
+            controller.set_rotation_offset_for_retarget_pose_bone(name, rotation, side)
+        if not unreal.EditorAssetLibrary.save_loaded_asset(retargeter, False):
+            raise RuntimeError("重定向姿势保存失败")
+        readback = {}
+        for name, _ in updates:
+            value = controller.get_rotation_offset_for_retarget_pose_bone(name, side)
+            readback[name] = [value.x, value.y, value.z, value.w]
+        return json.dumps({"asset": asset_path, "side": skeleton_side, "pose": str(controller.get_current_retarget_pose_name(side)), "rotations": readback, "saved": True}, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def inspect_retargeter(asset_path: str) -> str:
         """
         /**
@@ -399,6 +602,7 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
         reports = []
         pairs = (("foot_l", "ik_foot_l"), ("foot_r", "ik_foot_r"), ("hand_l", "ik_hand_l"), ("hand_r", "ik_hand_r"))
         required = ("root", "pelvis", "ik_foot_root", "ik_hand_root", "ik_hand_gun", "upperarm_l", "lowerarm_l", "upperarm_r", "lowerarm_r")
+        required += ("thigh_l", "calf_l", "ball_l", "thigh_r", "calf_r", "ball_r")
         required += tuple(name for pair in pairs for name in pair)
         for path in asset_paths:
             animation = _asset(path, unreal.AnimSequence)

@@ -1,5 +1,17 @@
 # 精确资产维护 MCP
 
+`move_assets_batch` 仅在单包精确请求下接受无引用的单对象异名 Texture2D，目标须在第三方库。普通地图连同构建数据由引擎处理。独立构建包仅可同名迁移，须无引用且源地图不存在。若目标地图已迁移，须保持产品内相对路径，确认目标为唯一 World 且目标构建包路径无引用。
+
+分区迁移失败且目标地图未落盘时，`move_partitioned_world` 的 `failed_outputs` 接收原批次新增的外部包路径到 SHA256 的映射，仅清理并回读，不同时迁移。先预检，再在干净宿主执行。
+
+Game 包名允许第三方原始名称中的加号。仍拒绝对象后缀、空路径段及外部包路径。
+
+批次合并仅保存已核对路径和类型的正式目标，拒绝带入其他包的未保存改动。
+
+`inspect_asset_packages` 单列 `management_referencers` 返回硬软管理引用。迁移失败时按原批次记录的保存后摘要核对已重存源包，合并副本后先刷新重定向器再核验空包。
+
+非分区地图与普通资产可混合迁移。恢复时按实际扩展名核对目标，混合空包与重定向器先核验目标、原摘要及引用，再由原生工具清除空包并修复重定向器。分区地图仍使用 `move_partitioned_world`。
+
 单资产修复、材质辅助缓存、元数据归并、姿势更新和指定目录注册表刷新，按相关包检查待保存内容。明确引用者的软路径修复与分批重定向引用修复，按指定引用者及输入检查。其他独立资产保留自身编辑与保存归属。广泛资产移动、合并和范围待定清理采用完整基线核验。
 
 `inspect_native_package_referencers(script_packages)` 只读查询明确 `/Script/模块名` 的全部直接资产引用者 最多 64 项. 使用完成扫描的资产注册表 同时检查硬引用 软引用及管理引用 不加载或修改资产. 用于移除原生模块前后核验资产依赖.
@@ -61,6 +73,8 @@ AI 应先读取上述阶段统计再判断瓶颈，不将查询次数减少等�
 
 `fixup_redirector_references(asset_paths, dry_run=True)` 修复明确重定向包的项目内硬/软引用，只保存这些引用者，保留重定向器。原生加载解析硬引用，`rename_referencing_soft_object_paths` 更新软路径，`save_packages` 支持明确的普通地图包。禁止外部 Actor/Object 包及未保存修改，执行前须备份并签出全部引用者，返回剩余旧引用，不宣称自动清理。
 
+`rewrite_external_actor_content_prefix(referencer_paths, old_prefix, new_prefix, dry_run=True)` 改写明确外部 Actor 包中的内容目录前缀。单批最多 8 个包。它同时替换楼层材质规则里的查找路径字符串、包内指向旧前缀的软对象路径、目标文件存在的无点包路径，以及 HLOD 构建报告中的同一前缀。新目录必须已在磁盘存在，带对象名的软路径目标文件缺失时不保存该包。注册表尚未记录依赖时也可使用。不删除旧重定向器，不加载所属关卡地图。
+
 `fixup_external_actor_redirector_references(asset_paths, referencer_paths, dry_run=True)` 专门修复明确的 `/Game/__ExternalActors__/` 包对普通资产重定向器的引用。每批最多 64 个重定向包和 32 个外部 Actor 包；预检只读注册表和磁盘。执行前须备份引用者、Perforce 已连接且每个引用者已由当前用户独占签出或待添加、无脏包且不在 PIE。工具只加载清单中的外部 Actor 包，只改写它们对清单重定向器的引用并逐包保存，之后强制重扫这些包所在目录以核验旧引用，保留重定向器；不处理 `__ExternalObjects__`、地图包或清单外引用者，不自动签出、提交、回滚或删除。失败时报告已保存包，不得整批盲目重试；完成后冷启动复核旧引用和包内容。
 
 `delete_asset_redirectors(asset_paths, dry_run=True)` 只删除明确且完全由重定向对象组成的无引用包。默认仅审计，执行要求已备份、Perforce 可编辑、无脏包；加载使用 `follow_redirectors=False` 并再次核对精确路径/类型及引用。原生批量删除后回读磁盘与注册表，不触碰目标资产，不删除含普通对象的包。
@@ -97,7 +111,7 @@ delete_metadata_only_package(package_path, dry_run=True) 只接受无注册资�
 
 重定向包删除验收同时检查 .uasset 和 .umap 两种物理文件；旧地图产生的 .umap 重定向文件也必须实际消失，不能仅按注册表结果判断成功。
 
-启动器 Start-UE58OfficialMcpEditor.ps1 支持 Culture 参数，默认不设置；资产验收隐藏宿主可显式传入 Culture=en，避免引擎按英文比较文本的自测受中文本地化影响。隐藏 NullRHI 宿主同时使用 RenderOffscreen，使引擎采用空平台应用并跳过不需要的绘图板硬件初始化；不改变项目插件配置。宿主复用必须匹配渲染模式与显式指定的语言。
+启动器 Start-BBBMcpEditor.ps1 支持 Culture 参数，默认不设置；资产验收隐藏宿主可显式传入 Culture=en，避免引擎按英文比较文本的自测受中文本地化影响。隐藏 NullRHI 宿主同时使用 RenderOffscreen，使引擎采用空平台应用并跳过不需要的绘图板硬件初始化；不改变项目插件配置。宿主复用必须匹配渲染模式与显式指定的语言。
 
 verify_asset_moves 对旧包读取全部注册对象，非主资产规范化后产生的旧重定向对象也须核对其目标。目标包仍要求唯一主资产且名称、类型、磁盘文件均正确，不以忽略非主记录代替验收。
 
@@ -113,12 +127,16 @@ verify_asset_moves 对旧包读取全部注册对象，非主资产规范化后�
 
 `inspect_external_object_package_metadata` 和 `delete_ownerless_external_object_packages` 对历史外部 Object 提供对应的只读核验及备份后清理，采用与 Actor 历史包相同的所属关卡、组外引用、Perforce 与 SHA256 条件。两种类型的包使用各自严格限定的根目录入口，不通过普通资产移动处理。
 
-`inspect_content_dependency_integrity(asset_paths)` 对最多 5000 个明确包只读核验项目硬包和软包依赖。返回物理目录缺失的 `/Game/` 包及对应引用者；同时认可 `.uasset` 与 `.umap`，不加载、不保存、不修改资产。该检查覆盖已经没有重定向包的旧失效路径，须与重定向清零、原生依赖和运行验收共同使用。
+`inspect_content_dependency_integrity(asset_paths)` 对最多 5000 个明确包只读核验项目硬包、软包和管理依赖，管理引用缺失列在 missing_management_dependencies。返回物理目录缺失的 `/Game/` 包及对应引用者；同时认可 `.uasset` 与 `.umap`，不加载、不保存、不修改资产。该检查覆盖已经没有重定向包的旧失效路径，须与重定向清零、原生依赖和运行验收共同使用。
 
 `remap_missing_soft_object_paths(referencer_paths, replacements, dry_run=True)` 对明确缺失包的软路径执行 UE 原生替换，保留对象的子路径与编辑文档信息。每批最多 64 个已备份引用者，每项映射必须给出顶层 source/destination 对象路径，目标须为唯一真实主资产或其蓝图生成类/默认对象。源文件仍存在、目标缺失、无实际引用、脏包、PIE、加载类型变化或蓝图错误均拒绝；按当前 Perforce 签出状态保存并报告部分结果。不会创建兼容重定向器，也不删除未知引用。
 依赖完整性检查支持只读核验外部 Actor/Object 包，并分别返回缺失的硬包与软包依赖；不使用普通资产移动入口处理外部包。
 
 `inspect_loaded_package_soft_paths` 只读列出已经加载包中的实际软对象路径。`create_missing_path_recovery_redirector` 为明确缺失源包和唯一真实目标建立临时原生重定向，禁止覆盖源包；只在修复硬引用时使用，保存引用者并验收后必须删除临时重定向。软路径修复拒绝加载具有缺失硬依赖的包，防止保存时丢失配置。
+
+`fixup_redirector_referencers(asset_paths, dry_run=True)` 对最多 64 个明确重定向包调用 `BBBAssetRepairEditorLibrary.fixup_redirector_referencers`（内部为 AssetTools 脚本入口 `FixupReferencersForScript`，无交互弹窗，保留跳转），同时固化硬引用与软引用并保存引用者。预检只核验跳转对象与引用者；执行后 `remaining` 为空且无脏包才算成功。随后再用 `delete_asset_redirectors` 清理已无引用临时跳转。
+
+`assets.move_assets_batch` 允许移动未分区的普通关卡（`.umap`）。分区关卡仍必须使用 `assets.move_partitioned_world`。
 
 `normalize_material_auxiliary_data` 按引擎 `SortTextureStreamingData(true, true)` 的正式烘焙规则整理旧流送缓存，记录实际纹理绑定前后一致性；可明确选择清理物理文件缺失的可选编辑预览网格，不修改材质图和参数，缺失硬引用时拒绝加载后保存。
 
@@ -207,3 +225,15 @@ verify_asset_moves 对旧包读取全部注册对象，非主资产规范化后�
 零级干员使用 `control_task(action="recover", batch=...)` 接管其它会话的故障批次。服务核对终态、故障占用及所属活动，原子转移批次归属并记录原干员与接管干员。原客户端控制权限随归属转移；恢复沿原迁移证据核验、保存及释放资产。
 
 恢复先执行现有只读迁移核验，目标类型、磁盘文件、旧路径及引用关系全部通过且范围内脏包为空时，直接记录只读完成证据并交接资产。核验未通过或仍有脏包时接续保存与清理。
+
+单个同名骨架或骨骼网格可使用 move_assets_batch 的 defer_referencers=true，先预检，再执行。仅保存目标和临时重定向。必须按 pending_referencers 分批重存，核对旧引用清零后清理重定向。依赖检查以 integrity_ok 表示完整性，缺失项随正常只读结果返回。已通过脚本语法检查，原生执行需项目编辑器支持。
+
+UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把普通包引用计作管理引用。分区迁移在清理源图前比较磁盘 Actor GUID、世界归属、数据层和 HLOD 层。Lyra 和 RifleAnimsetPro 预览工具仅允许新 OtherAnimation 对应来源目录。骨骼网格和骨架分批迁移已在 UE 5.9 保存并回读两个目标，引用修复需另行核验。
+
+## 关卡、外部包与可选软路径
+
+- assets.check_editor_map(package_path) 在无 PIE、无脏包时打开指定关卡，返回地图和脏包。逐张核对日志中最后一轮 MapCheck 的错误和警告。
+- assets.inspect_map_meshes(expected_level, package_paths, freeze=False) 要求同一活动地图的 1 至 64 个已加载外部 Actor 包。检查标签、组件、挂接关系。freeze=True 仅用于无父级且确认无需移动的建筑和道路生成器，保存后重开检查组件移动性。
+- assets.review_missing_soft_paths(package_path, optional_paths=[], dry_run=True) 逐包核对持有对象。执行时显式传入已确认失效的可选完整对象路径。仅在组件匹配时恢复本地关联，禁止把仍需恢复的资源作为可选项清空。
+- assets.move_partitioned_world 的 resolve_empty_layer_duplicate 默认关闭。仅当两个数据层容器均为空、无关联且可确认唯一保留对象时才允许启用。迁移后复核已注册 Actor GUID、HLOD 和外部对象。
+- assets.delete_metadata_only_package 处理外部包时还需核对所属地图已不存在。assets.delete_unreferenced_project_assets 接受明确的自有地图和资产组，逐项提供 expected_sha256，预检确认无组外引用并切离待删地图后再执行。

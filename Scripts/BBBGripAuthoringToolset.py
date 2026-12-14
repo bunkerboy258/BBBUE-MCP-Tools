@@ -217,7 +217,7 @@ def _response(recipe, inputs, project, validation=None):
         if not solution.get('passed'):
             status = 'geometry_failed'
             next_action = 'adjust_recipe'
-        if solution.get('passed') and fingerprint and recipe.get('validation', {}).get('fingerprint') == fingerprint:
+        if solution.get('passed') and fingerprint and recipe.get('validation', {}).get('fingerprint') == fingerprint and not recipe.get('validation', {}).get('draftSaved'):
             current = validation or recipe['validation']
             status = 'needs_human_review'
             next_action = 'review'
@@ -325,7 +325,7 @@ def _rig_graph(names):
 
 
 def _save_assets(recipe):
-    """/** @param recipe 已通过数值检查的完整制作输入 @return 明确保存的制作和运行资产 */"""
+    """/** @param recipe 当前完整制作输入 @return 明确保存的制作和动画资产 不应用运行配置 */"""
     from BBBControlRigAuthoringToolset import BBBControlRigAuthoringToolset as authoring
 
     paths = [recipe[field] for field in ('rig', 'sequence', 'animation', 'definition')]
@@ -545,7 +545,7 @@ class BBBGripAuthoringToolset(unreal.ToolsetDefinition):
         _asset(recipe['rig'], unreal.ControlRigBlueprint)
         grip_path = _safe_file(project, weapon_root, recipe['grip_recipe_path'])
         grip = _recipe(grip_path, weapon_root)
-        if recipe['grip_fingerprint'] != _fingerprint(grip, project) or not grip.get('validation', {}).get('passed'):
+        if recipe['grip_fingerprint'] != _fingerprint(grip, project) or not grip.get('validation', {}).get('passed') or grip.get('validation', {}).get('draftSaved'):
             raise RuntimeError('ACTION_GRIP_BASELINE_STALE')
         source = _asset(request['source'], unreal.AnimSequence)
         count = source.data_model_interface.get_number_of_keys()
@@ -753,6 +753,18 @@ class BBBGripAuthoringToolset(unreal.ToolsetDefinition):
         if not recipe.get('solution') or recipe['solution'].get('input_digest') != inputs['digest']:
             response['assetsModified'] = False
             return json.dumps(response, ensure_ascii=False)
+        if action == 'save_draft':
+            response['saved'] = _save_assets(recipe)
+            audit = _run_worker(recipe, inputs, 'audit', python_executable, project, require_definition_match=False)
+            recipe['validation'] = {**audit, 'fingerprint': _fingerprint(recipe, project), 'draftSaved': True}
+            recipe.pop('review', None)
+            _write_recipe(path, recipe, project)
+            response.update(_response(recipe, inputs, project))
+            response['validation'] = audit
+            response['draftSaved'] = True
+            response['definitionModified'] = False
+            response['visualAcceptance'] = 'pending'
+            return json.dumps(response, ensure_ascii=False)
         if action == 'save':
             if not recipe['solution']['passed']:
                 response['assetsModified'] = False
@@ -781,7 +793,7 @@ class BBBGripAuthoringToolset(unreal.ToolsetDefinition):
         if action == 'accept':
             fingerprint = _fingerprint(recipe, project)
             validation = recipe.get('validation', {})
-            if not review_note.strip() or not fingerprint or validation.get('fingerprint') != fingerprint or not validation.get('passed'):
+            if not review_note.strip() or not fingerprint or validation.get('fingerprint') != fingerprint or not validation.get('passed') or validation.get('draftSaved'):
                 raise RuntimeError('HUMAN_REVIEW_REQUIRES_CURRENT_VALIDATION: 需要当前数值通过及人类明确复核意见')
             recipe['review'] = {'decision': 'accepted', 'note': review_note.strip(), 'fingerprint': fingerprint}
             _write_recipe(path, recipe, project)

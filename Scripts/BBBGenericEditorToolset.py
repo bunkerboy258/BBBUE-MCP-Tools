@@ -5320,31 +5320,7 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
         )
 
 
-    @mcp_tool
-    @staticmethod
-    def create_monster_director_assets(asset_paths: list[str]) -> str:
-        """
-        /**
-         * 创建或更新统一小怪生成资产并保存导演阶段引用
-         * @param asset_paths	明确目标包数组 必须完整包含原生库约定的十六项 不包含地图
-         * @return 原生创建 编译 保存与结构校验结果
-         */
-        """
-        from BBBAssetWritePolicy import require_asset_write
 
-        require_asset_write([], destinations=asset_paths)
-        return unreal.BBBMonsterDirectorEditorLibrary.create_basic_assets(asset_paths)
-
-    @mcp_tool
-    @staticmethod
-    def validate_monster_director_assets() -> str:
-        """
-        /**
-         * 只读校验已保存的副本小怪导演基础资产
-         * @return 统一生成蓝图 出生规则与导演阶段引用校验结果
-         */
-        """
-        return unreal.BBBMonsterDirectorEditorLibrary.validate_basic_assets()
 
 
 

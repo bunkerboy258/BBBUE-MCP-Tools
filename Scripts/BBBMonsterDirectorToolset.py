@@ -6,9 +6,34 @@ from BBBMcpCapabilities import mcp_tool
 from toolset_registry.registration import Registration
 
 
+MCP_INPUTS = {
+    'configure_layout': {
+        'modules_json': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': True}},
+        'navigation_bounds_json': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': True}}
+    }
+}
+
+
 @unreal.uclass()
 class BBBMonsterDirectorToolset(unreal.ToolsetDefinition):
     """/** 关卡导演检查 区域自动收集 出生预览与 PIE 调试工具 */"""
+
+    @mcp_tool
+    @staticmethod
+    def configure_layout(expected_level: str, definition_path: str, modules_json: str,
+                         navigation_bounds_json: str = '[]', build_navigation: bool = False) -> str:
+        """
+        配置当前地图导演模块并烘焙，只保存指定玩法外部包
+        @param expected_level 自有关卡包
+        @param definition_path 导演定义资产
+        @param modules_json 按标签定位的模块配置，含 kind、location、extent、monster、entries 或 areas
+        @param navigation_bounds_json 导航范围数组，含 label、source、center 与 extent
+        @param build_navigation 重建导航并保存导航数据
+        @return 模块数、导航瓦片数与校验结果
+        """
+        import BBBDirectorAuthoring
+        return BBBDirectorAuthoring.configure(expected_level, definition_path, json.loads(modules_json),
+                                               json.loads(navigation_bounds_json), build_navigation)
 
     @mcp_tool
     @staticmethod
@@ -22,31 +47,6 @@ class BBBMonsterDirectorToolset(unreal.ToolsetDefinition):
         """
         return unreal.BBBMonsterDirectorEditorLibrary.inspect_level_directors(expected_level)
 
-    @mcp_tool
-    @staticmethod
-    def collect_regions(expected_level: str = '', director_name: str = '', save_level: bool = False) -> str:
-        """
-        /**
-         * 将当前关卡全部小怪生成区域自动收集并绑定到指定导演
-         * @param expected_level	明确的目标关卡包路径 留空使用当前打开关卡
-         * @param director_name	导演 Actor 名称或标签 留空且关卡仅一个导演时自动选择
-         * @param save_level	收集完成后是否立即保存当前关卡
-         * @return 收集数量与配置校验结果 JSON
-         */
-        """
-        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-        if not world:
-            raise RuntimeError('当前没有打开的编辑关卡')
-        if expected_level and world.get_outermost().get_name() != expected_level:
-            raise RuntimeError('当前关卡与明确范围不一致')
-        require_asset_write([world])
-        result = json.loads(unreal.BBBMonsterDirectorEditorLibrary.collect_level_regions(expected_level, director_name))
-        if not result.get('success'):
-            raise RuntimeError('收集导演区域失败 ' + str(result))
-        if save_level and not unreal.EditorLevelLibrary.save_current_level():
-            raise RuntimeError('收集导演区域后保存关卡失败')
-        result['saved'] = bool(save_level)
-        return json.dumps(result, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod

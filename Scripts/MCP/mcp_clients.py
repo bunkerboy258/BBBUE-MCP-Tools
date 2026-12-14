@@ -12,6 +12,16 @@ from collections.abc import MutableMapping
 from MCP.mcp_result import McpBusinessError
 
 
+RECOVERY_JOBS = """
+    json_extract(payload, '$.status') IN ('queued', 'running')
+    OR json_extract(payload, '$.pie') = 1
+    OR json_extract(payload, '$.host_active') = 1
+    OR json_array_length(payload, '$.activities') > 0
+    OR json_array_length(payload, '$.owned_dirty') > 0
+    OR json_array_length(payload, '$.coordination.packages') > 0
+"""
+
+
 class ClientRegistry(MutableMapping):
     """/** 客户端身份 会话引用与请求重放的唯一维护来源 */"""
 
@@ -33,6 +43,9 @@ class ClientRegistry(MutableMapping):
             self.database.execute("CREATE TABLE IF NOT EXISTS clients (digest TEXT PRIMARY KEY, touched REAL)")
             self.database.execute("CREATE TABLE IF NOT EXISTS requests (owner TEXT, identity TEXT, fingerprint TEXT, outcome TEXT, finished REAL, PRIMARY KEY(owner, identity))")
             self.database.execute("CREATE TABLE IF NOT EXISTS jobs (identity TEXT PRIMARY KEY, owner TEXT, payload TEXT, updated REAL)")
+            self.database.execute(
+                "CREATE INDEX IF NOT EXISTS jobs_environment_updated ON jobs(json_extract(payload,'$.environment'),updated)")
+            self.database.execute("CREATE INDEX IF NOT EXISTS jobs_recovery_owner ON jobs(owner) WHERE " + RECOVERY_JOBS)
             self.database.commit()
         from MCP.mcp_operators import OperatorPool
         self.operators = OperatorPool(self)
@@ -61,12 +74,28 @@ class ClientRegistry(MutableMapping):
             self.database.execute("INSERT OR REPLACE INTO jobs VALUES (?,?,?,?)", (payload["id"], payload["owner"], serialized, time.time()))
             self.database.commit()
 
-    def stored_jobs(self):
-        """/** @return 原网关记录的批次证据 */"""
+    def stored_editor_jobs(self):
         if self.database is None:
             return []
         with self.condition:
-            return [json.loads(row[0]) for row in self.database.execute("SELECT payload FROM jobs ORDER BY updated")]
+            rows = self.database.execute(
+                "SELECT payload FROM jobs WHERE json_extract(payload,'$.environment')='editor' ORDER BY updated")
+            return [json.loads(row[0]) for row in rows]
+
+    def stored_job(self, identity, client):
+        if self.database is None:
+            return None
+        with self.condition:
+            row = self.database.execute("SELECT payload FROM jobs WHERE identity=? AND owner=?",
+                                        (identity, self.digest(client))).fetchone()
+            return json.loads(row[0]) if row is not None else None
+
+    def stored_recovery_owners(self):
+        if self.database is None:
+            return []
+        with self.condition:
+            rows = self.database.execute("SELECT DISTINCT owner FROM jobs WHERE " + RECOVERY_JOBS)
+            return [row[0] for row in rows]
 
     def delete_job(self, identity):
         """/** @param identity\t完成交接的批次 @return 已回收的恢复记录 */"""

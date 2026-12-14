@@ -75,6 +75,40 @@ class ScheduledActorCallTests(unittest.TestCase):
         self.engine.unregister_slate_post_tick_callback.assert_called_once_with(7)
         self.activity.assert_called_once()
 
+    def test_input_anchor_waits_for_matching_actual_injection(self):
+        """/** @return 排队时间不进入延迟 未匹配或未注入的序列不触发调用 */"""
+        self.engine.BBBPIEInputEditorLibrary.get_pie_input_sequence_status.return_value = json.dumps(
+            {"runId": "old", "totalInjectedFrames": 100})
+        result = self.call(action="start", actor_path="/PIE/Controller", function_name="SubmitItemSelect",
+            arguments_json="[-1]", delay_seconds=.25, anchor_run_id="current")
+        self.assertIsNone(result["requestedTime"])
+        self.time = 11
+        self.callback(.01)
+        self.actor.call_method.assert_not_called()
+        self.engine.BBBPIEInputEditorLibrary.get_pie_input_sequence_status.return_value = json.dumps(
+            {"runId": "current", "totalInjectedFrames": 0})
+        self.callback(.01)
+        self.assertIsNone(self.call(action="status")["requestedTime"])
+        self.engine.BBBPIEInputEditorLibrary.get_pie_input_sequence_status.return_value = json.dumps(
+            {"runId": "current", "totalInjectedFrames": 1})
+        self.callback(.01)
+        self.assertEqual(self.call(action="status")["requestedTime"], 11.25)
+        self.time = 11.25
+        self.callback(.01)
+        self.actor.call_method.assert_called_once_with("SubmitItemSelect", (-1,))
+
+    def test_input_anchor_timeout_releases_callback(self):
+        """/** @return 输入序列未开始时明确失败 不遗留等待回调 */"""
+        self.engine.BBBPIEInputEditorLibrary.get_pie_input_sequence_status.return_value = json.dumps(
+            {"runId": "old", "totalInjectedFrames": 1})
+        self.call(action="start", actor_path="/PIE/Controller", function_name="SubmitItemSelect",
+            arguments_json="[-1]", delay_seconds=.25, anchor_run_id="current")
+        self.time = 16
+        self.callback(.01)
+        self.assertEqual(self.call(action="status")["state"], "failed")
+        self.actor.call_method.assert_not_called()
+        self.engine.unregister_slate_post_tick_callback.assert_called_once_with(7)
+
     def test_world_end_cancels_without_calling_actor(self):
         """/** @return 世界退出时注销回调并报告失败 */"""
         self.start()

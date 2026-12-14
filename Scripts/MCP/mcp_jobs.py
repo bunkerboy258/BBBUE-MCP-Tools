@@ -120,9 +120,7 @@ class JobQueue:
     def _restore_jobs(self):
         """/** @return 恢复结果与保护范围 以核实流程接续中断写入 */"""
         active = {item["id"] if isinstance(item, dict) else item for item in self.activity.get("activities", [])}
-        for record in self.clients.stored_jobs():
-            if record["environment"] != "editor":
-                continue
+        for record in self.clients.stored_editor_jobs():
             if "coordination" not in record:
                 if record["status"] in {"completed", "rejected", "cancelled", "closed"}:
                     self.clients.delete_job(record["id"])
@@ -372,7 +370,8 @@ class JobQueue:
         owner_expired = self.pie_owner is not None and ((now >= self.clients.get(self.pie_owner, 0) and not self.clients.operators.releasing(self.pie_owner)) or self.clients.operators.ended(self.pie_owner))
         pie_idle_expired = (self.pie_owner is not None and bool(activity.get("pie_active")) and not owner_has_work
             and self.pie_last_active_at is not None and now - self.pie_last_active_at >= self.pie_idle_timeout)
-        pie_lease_expired = (self.pie_owner is not None and bool(activity.get("pie_active"))
+        automation_running = any(str(item.get("id") if isinstance(item, dict) else item).startswith("automation:") for item in activity.get("activities", []))
+        pie_lease_expired = (self.pie_owner is not None and bool(activity.get("pie_active")) and not automation_running
             and self.writer is None and self.pie_started_at is not None and now - self.pie_started_at >= self.pie_max_lease)
         if self.pie_owner is not None and (closing_pie or owner_expired or pie_idle_expired or pie_lease_expired) and now >= self.activity_retry_at and not self.draining:
             reclaim_code = "PIE_LEASE_EXPIRED" if pie_lease_expired else "PIE_IDLE_TIMEOUT" if pie_idle_expired else "PIE_OWNER_ENDED"

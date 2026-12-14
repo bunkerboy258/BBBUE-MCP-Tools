@@ -14,6 +14,9 @@ from toolset_registry.registration import Registration
 
 
 MCP_INPUTS = {
+    'move_partitioned_world': {
+        'failed_outputs_json': {'type': 'object', 'additionalProperties': {'type': 'string'}}
+    },
     'repair_pose_asset_source_guids': {
         'expected_reports_json': {
             'type': 'array',
@@ -232,7 +235,7 @@ def _move_path(value):
     if not path.startswith("/Game/"):
         raise RuntimeError("仅允许 /Game 下的明确子路径: " + path)
     segments = path.split("/")[2:]
-    if any(not re.fullmatch(r"[\w\-]+", segment) for segment in segments):
+    if any(not re.fullmatch(r"[\w+\-]+", segment) for segment in segments):
         raise RuntimeError("路径包含无效片段或对象后缀: " + path)
     if {segment.casefold() for segment in segments}.intersection({"__externalactors__", "__externalobjects__"}):
         raise RuntimeError("关卡外部数据必须使用专用迁移流程: " + path)
@@ -263,7 +266,7 @@ def _external_package_path(value, root_name):
     return path
 
 
-def _world_external_package_path(value):
+def _external_actor_package_path(value):
     """
     /**
      * 校验一个精确的 World Partition 外部 Actor 包路径
@@ -418,6 +421,15 @@ def _move_filename(package, extension=".uasset"):
     return filename
 
 
+def _move_existing_filename(package):
+    """返回包在磁盘上实际存在的 .umap 或 .uasset 路径。"""
+    for extension in (".umap", ".uasset"):
+        filename = _move_filename(package, extension)
+        if os.path.isfile(filename):
+            return filename
+    return _move_filename(package)
+
+
 def _move_referencers(registry, package):
     """
     /**
@@ -519,225 +531,6 @@ def _move_class_path(path):
      */
     """
     return str(path.package_name) + "." + str(path.asset_name)
-
-
-def _verify_asset_moves_json(moves_json):
-    """/** @param moves_json 精确映射 @return 未经工具装饰的原核验报告 */"""
-    registry = _move_registry()
-    requests = _move_requests(moves_json)
-    results = []
-    dirty = set(_move_dirty_packages())
-    source_folders = set()
-    seen_sources = set()
-    seen_destinations = set()
-    for item in requests:
-        source = item["source"]
-        destination = item["destination"]
-        if source.casefold() in seen_sources or destination.casefold() in seen_destinations:
-            raise RuntimeError("核验清单包含重复源或目标")
-        seen_sources.add(source.casefold())
-        seen_destinations.add(destination.casefold())
-        expected_class = item.get("class_path")
-        if not isinstance(expected_class, str) or not expected_class.startswith("/") or "." not in expected_class:
-            raise RuntimeError("必须使用预览返回的精确 assets 清单 含 class_path")
-        target_data = _move_primary_assets(registry.get_assets_by_package_name(destination))
-        old_data = list(registry.get_assets_by_package_name(source))
-        destination_object = destination + "." + destination.rsplit("/", 1)[-1]
-        target_valid = (
-            len(target_data) == 1
-            and _move_class_path(target_data[0].asset_class_path) == expected_class
-            and str(target_data[0].asset_name) == destination.rsplit("/", 1)[-1]
-        )
-        redirectors = [data for data in old_data if _move_class_path(data.asset_class_path) == "/Script/CoreUObject.ObjectRedirector"]
-        redirector_targets = []
-        for data in redirectors:
-            exported_target = str(data.get_tag_value("DestinationObject") or "")
-            object_target = exported_target
-            if "'" in exported_target:
-                object_target = exported_target.split("'", 1)[1].rstrip("'")
-            redirector_targets.append(object_target)
-        old_references = _move_referencers(registry, source)
-        target_exists = os.path.isfile(_move_filename(destination))
-        old_file_exists = os.path.isfile(_move_filename(source))
-        old_state_valid = not old_data and not old_file_exists and not old_references
-        if old_data and len(old_data) == len(redirectors):
-            old_state_valid = (
-                old_file_exists
-                and destination_object in redirector_targets
-                and all(
-                    target in {destination_object, destination + "." + str(data.asset_name)}
-                    for data, target in zip(redirectors, redirector_targets)
-                )
-            )
-        pending = sorted(set(item.get("referencers", [])) | {source, destination})
-        unsaved = sorted(dirty.intersection(pending))
-        success = target_valid and target_exists and old_state_valid and not unsaved
-        results.append({
-            "source": source,
-            "destination": destination,
-            "destination_registered": target_valid,
-            "destination_file_exists": target_exists,
-            "old_file_exists": old_file_exists,
-            "redirector_targets": redirector_targets,
-            "old_referencers": old_references,
-            "unsaved_packages": unsaved,
-            "success": success,
-        })
-        source_folder = item.get("source_folder", source.rsplit("/", 1)[0])
-        if source_folder != "/Game":
-            source_folder = _move_path(source_folder)
-        if not source.casefold().startswith(source_folder.casefold() + "/"):
-            raise RuntimeError("清单的 source_folder 不是源资产父目录: " + source)
-        source_folders.add(source_folder)
-
-    folders = []
-    for folder in sorted(source_folders):
-        if any(folder.casefold().startswith(other.casefold() + "/") for other in source_folders if other != folder):
-            continue
-        directory = os.path.dirname(_move_filename(folder + "/__FolderProbe"))
-        remaining_files = []
-        if os.path.isdir(directory):
-            for root, directories, files in os.walk(directory, followlinks=False):
-                remaining_files.extend(os.path.join(root, name) for name in files)
-                remaining_files.extend(os.path.join(root, name) for name in directories if os.path.islink(os.path.join(root, name)))
-        registered = [str(data.package_name) for data in registry.get_assets_by_path(folder, recursive=True)]
-        folders.append({
-            "folder": folder,
-            "remaining_files": sorted(remaining_files),
-            "remaining_packages": sorted(set(registered)),
-            "empty_on_disk_and_registry": not remaining_files and not registered,
-        })
-    report = {
-        "read_only": True,
-        "asset_count": len(results),
-        "success": all(item["success"] for item in results),
-        "results": results,
-        "source_folders": folders,
-    }
-    unreal.log("[BBBAssetMoveVerify]{} {} 个资产".format("PASS" if report["success"] else "FAIL", len(results)))
-    return json.dumps(report, ensure_ascii=False)
-
-
-def _move_file_sha256(path):
-    """/** @param path 精确包文件 @return 当前文件真实摘要 */"""
-    with open(path, "rb") as handle:
-        return hashlib.sha256(handle.read()).hexdigest()
-
-
-def _cleanup_empty_move_sources(report, source_paths):
-    """
-    /**
-     * 只清理本次已成功移动且完全空的原包 不改正式目标
-     * @param report	已保存实际目标与引用者的移动报告
-     * @param packages	逐项确认没有任何子对象的原包
-     * @return 原生重载及旧文件删除证据
-     */
-    """
-    registry = _move_registry()
-    sources = set(source_paths)
-    rows = [item for item in report["assets"] if item["source"] in sources]
-    result = {"packages": sorted(sources), "native_cleanup": False, "deleted": []}
-    if not source_paths:
-        return result
-    if len(rows) != len(sources) or {item["source"] for item in rows} != sources:
-        raise RuntimeError("空原包清理缺少唯一迁移映射")
-    moves = []
-    for item in rows:
-        if not os.path.isfile(_move_filename(item["destination"])) or _move_file_sha256(_move_filename(item["source"])) != item["source_sha256"]:
-            raise RuntimeError("空原包清理缺少已保存目标或原文件摘要变化: " + item["source"])
-        if set(_move_referencers(registry, item["source"])) - sources:
-            raise RuntimeError("空原包仍有组外引用 拒绝清理: " + item["source"])
-        moves.append(unreal.BBBAssetMoveCleanupEntry(
-            source_package_path=item["source"],
-            destination_package_path=item["destination"],
-            source_file_sha256=item["source_sha256"]))
-    native_result = json.loads(unreal.BBBAssetRepairEditorLibrary.cleanup_empty_asset_packages(moves))
-    if not native_result.get("success"):
-        raise RuntimeError("已移动空原包的引擎清理失败: " + json.dumps(native_result, ensure_ascii=False))
-    result["native_cleanup"] = True
-    registry.scan_paths_synchronous(sorted({path.rsplit("/", 1)[0] for path in sources}), force_rescan=True)
-    for path in sorted(sources):
-        if os.path.isfile(_move_filename(path)) or registry.get_assets_by_package_name(path):
-            raise RuntimeError("已移动原包仍存在: " + path)
-        result["deleted"].append(path)
-    return result
-
-
-def _persist_asset_moves(report, source_packages, loaded_assets, referencer_packages, collected_empty_sources=()):
-    """
-    /**
-     * 原生重命名后显式保存目标 引用者及原包 再刷新精确目录
-     * @param report	原生移动报告
-     * @param source_packages	移动前保留的原包对象
-     * @param loaded_assets	移动后的实际资产对象
-     * @param referencer_packages	移动前完整加载的引用者包对象
-     * @return 保存状态及实际包清单 失败不自动重试
-     */
-    """
-    packages = {}
-    for asset in loaded_assets:
-        package = asset.get_outermost()
-        packages[package.get_path_name()] = package
-    for package in referencer_packages:
-        packages[package.get_path_name()] = package
-    renamed = {item["source"] for item in report.get("object_results", []) if item["renamed"]}
-    children = {package.get_path_name(): [] for package in source_packages}
-    for obj in unreal.ObjectIterator():
-        outer = obj.get_outermost()
-        path = outer.get_path_name()
-        if path in children and obj != outer:
-            children[path].append(obj)
-    empty_sources = []
-    for package in source_packages:
-        path = package.get_path_name()
-        if path in renamed and not children[path] and os.path.isfile(_move_filename(path)):
-            empty_sources.append(package)
-            packages.pop(path, None)
-            continue
-        packages[path] = package
-    allowed = set(report["referencer_packages"])
-    allowed.update(item[key] for item in report["assets"] for key in ("source", "destination"))
-    unexpected = sorted(set(packages) - allowed)
-    if unexpected:
-        raise RuntimeError("原生移动产生范围外包 拒绝保存: " + str(unexpected))
-    result = {"success": False, "phase": "saving", "requested_packages": list(packages),
-        "saved_packages": [], "already_saved_packages": [], "failures": [], "empty_sources": [package.get_path_name() for package in empty_sources] + list(collected_empty_sources)}
-    report["persistence"] = result
-    dirty_packages = set(_move_dirty_packages(list(allowed)))
-    for path, candidate in packages.items():
-        if path not in dirty_packages and os.path.isfile(_move_filename(path)):
-            result["already_saved_packages"].append(path)
-            continue
-        try:
-            if not unreal.EditorLoadingAndSavingUtils.save_packages([candidate], False):
-                raise RuntimeError("SAVE_PACKAGE_FAILED")
-            result["saved_packages"].append(path)
-        except Exception as error:
-            result["failures"].append({"package": path, "code": "SAVE_FAILED", "error": str(error)})
-    result["success"] = not result["failures"]
-    if result["success"]:
-        pending = set(_move_dirty_packages(list(allowed)))
-        empty_paths = set(result["empty_sources"])
-        if pending - empty_paths:
-            result["unsaved_packages"] = sorted(pending)
-            result["success"] = False
-            return result
-        registry = _move_registry()
-        registry.scan_paths_synchronous(sorted({path.rsplit("/", 1)[0] for path in packages}), force_rescan=True)
-        source_packages.clear()
-        empty_sources.clear()
-        referencer_packages.clear()
-        packages.clear()
-        package = None
-        outer = None
-        obj = None
-        result["phase"] = "source_cleanup"
-        result["empty_source_cleanup"] = _cleanup_empty_move_sources(report, sorted(empty_paths))
-    result["unsaved_packages"] = _move_dirty_packages(list(allowed))
-    result["success"] = result["success"] and not result["unsaved_packages"]
-    if result["success"]:
-        result["phase"] = "verified"
-    return result
 
 
 class _AssetMoveQueryContext:
@@ -857,7 +650,20 @@ def _build_asset_move_plan(requests, registry):
     for request in requests:
         source = request["source"]
         destination = request["destination"]
-        data = _move_primary_assets(registry.get_assets_by_package_name(source))
+        records = registry.get_assets_by_package_name(source)
+        data = _move_primary_assets(records)
+        isolated_texture = False
+        if not data and len(requests) == 1 and len(records) == 1:
+            item = records[0]
+            isolated_texture = (
+                _move_class_path(item.asset_class_path) == "/Script/Engine.Texture2D"
+                and str(item.package_name) == source and str(item.asset_name).isalnum()
+                and not registry.referencers(source)
+                and os.path.isfile(_move_filename(source))
+                and destination.startswith("/Game/_ThirdParty/")
+            )
+            if isolated_texture:
+                data = [item]
         folder_data = _move_primary_assets(registry.folder_assets(source))
         is_directory = bool(folder_data) or registry.directory_exists(source)
         if bool(data) == is_directory:
@@ -890,9 +696,26 @@ def _build_asset_move_plan(requests, registry):
             source_keys.add(package.casefold())
             destination_keys.add(target.casefold())
 
-            if class_path in {"/Script/CoreUObject.ObjectRedirector", "/Script/Engine.World", "/Script/Engine.MapBuildDataRegistry"}:
-                blockers.append({"package": package, "reason": "重定向器和关卡数据不属于通用资产移动范围"})
-            if len(_move_primary_assets(registry.get_assets_by_package_name(package))) != 1:
+            if class_path == "/Script/CoreUObject.ObjectRedirector":
+                blockers.append({"package": package, "reason": "重定向器不属于通用资产移动范围"})
+            if class_path == "/Script/Engine.MapBuildDataRegistry":
+                isolated = (len(requests) == 1 and not is_directory and package.endswith("_BuiltData")
+                    and package.startswith("/Game/_ThirdParty/") and target.startswith("/Game/_ThirdParty/")
+                    and target.rsplit("/", 1)[1] == package.rsplit("/", 1)[1]
+                    and not registry.referencers(package)
+                    and not os.path.isfile(_move_filename(package[:-10], ".umap"))
+                    and not registry.get_assets_by_package_name(package[:-10])
+                    and (not registry.get_assets_by_package_name(target[:-10])
+                         and not os.path.isfile(_move_filename(target[:-10], ".umap"))
+                         or (package.split("/", 4)[-1] == target.split("/", 4)[-1]
+                             and os.path.isfile(_move_filename(target[:-10], ".umap"))
+                             and [_move_class_path(row.asset_class_path) for row in registry.get_assets_by_package_name(target[:-10])] == ["/Script/Engine.World"]
+                             and not registry.referencers(target))))
+                if not isolated:
+                    blockers.append({"package": package, "reason": "关卡构建数据须随所属地图迁移"})
+            if class_path == "/Script/Engine.World" and str(asset_data.get_tag_value("LevelIsPartitioned") or "") == "1":
+                blockers.append({"package": package, "reason": "分区关卡须使用 assets.move_partitioned_world"})
+            if not isolated_texture and len(_move_primary_assets(registry.get_assets_by_package_name(package))) != 1:
                 blockers.append({"package": package, "reason": "包内存在多个资产 需专用迁移"})
             if registry.get_assets_by_package_name(target) or registry.directory_exists(target):
                 blockers.append({"package": target, "reason": "目标包或同名目录已存在"})
@@ -902,8 +725,9 @@ def _build_asset_move_plan(requests, registry):
                     blockers.append({"package": parent, "reason": "目标父路径被资产占用"})
                 parent = parent.rsplit("/", 1)[0]
 
-            source_file = _move_filename(package)
-            target_file = _move_filename(target)
+            source_extension = ".umap" if class_path == "/Script/Engine.World" else ".uasset"
+            source_file = _move_filename(package, source_extension)
+            target_file = _move_filename(target, source_extension)
             if not os.path.isfile(source_file):
                 blockers.append({"package": package, "reason": "源资产尚未保存到磁盘"})
             for extension in (".uasset", ".umap", ".uexp", ".ubulk", ".uptnl"):
@@ -973,13 +797,236 @@ def _permit_external_actor_move_references(report):
     for blocker in report["blockers"]:
         package = blocker.get("package", "")
         if package.startswith("/Game/__ExternalActors__/") and blocker.get("reason") == "存在项目外或关卡外部数据引用者 需专用迁移":
-            permitted.append(_world_external_package_path(package))
+            permitted.append(_external_actor_package_path(package))
             continue
         blockers.append(blocker)
     report["external_actor_referencers"] = sorted(set(permitted))
     report["blockers"] = blockers
     report["can_execute_after_checkout"] = not blockers
     return report
+
+
+def _verify_asset_moves_json(moves_json):
+    """/** @param moves_json 精确映射 @return 未经工具装饰的原核验报告 */"""
+    registry = _move_registry()
+    requests = _move_requests(moves_json)
+    results = []
+    dirty = set(_move_dirty_packages())
+    source_folders = set()
+    seen_sources = set()
+    seen_destinations = set()
+    for item in requests:
+        source = item["source"]
+        destination = item["destination"]
+        if source.casefold() in seen_sources or destination.casefold() in seen_destinations:
+            raise RuntimeError("核验清单包含重复源或目标")
+        seen_sources.add(source.casefold())
+        seen_destinations.add(destination.casefold())
+        expected_class = item.get("class_path")
+        if not isinstance(expected_class, str) or not expected_class.startswith("/") or "." not in expected_class:
+            raise RuntimeError("必须使用预览返回的精确 assets 清单 含 class_path")
+        target_data = _move_primary_assets(registry.get_assets_by_package_name(destination))
+        old_data = list(registry.get_assets_by_package_name(source))
+        destination_object = destination + "." + destination.rsplit("/", 1)[-1]
+        target_valid = (
+            len(target_data) == 1
+            and _move_class_path(target_data[0].asset_class_path) == expected_class
+            and str(target_data[0].asset_name) == destination.rsplit("/", 1)[-1]
+        )
+        redirectors = [data for data in old_data if _move_class_path(data.asset_class_path) == "/Script/CoreUObject.ObjectRedirector"]
+        redirector_targets = []
+        for data in redirectors:
+            exported_target = str(data.get_tag_value("DestinationObject") or "")
+            object_target = exported_target
+            if "'" in exported_target:
+                object_target = exported_target.split("'", 1)[1].rstrip("'")
+            redirector_targets.append(object_target)
+        old_references = _move_referencers(registry, source)
+        target_exists = os.path.isfile(_move_existing_filename(destination))
+        old_file_exists = os.path.isfile(_move_existing_filename(source))
+        old_state_valid = not old_data and not old_file_exists and not old_references
+        if old_data and len(old_data) == len(redirectors):
+            old_state_valid = (
+                old_file_exists
+                and destination_object in redirector_targets
+                and all(
+                    target in {destination_object, destination + "." + str(data.asset_name)}
+                    for data, target in zip(redirectors, redirector_targets)
+                )
+            )
+        pending = sorted(set(item.get("referencers", [])) | {source, destination})
+        unsaved = sorted(dirty.intersection(pending))
+        success = target_valid and target_exists and old_state_valid and not unsaved
+        results.append({
+            "source": source,
+            "destination": destination,
+            "destination_registered": target_valid,
+            "destination_file_exists": target_exists,
+            "old_file_exists": old_file_exists,
+            "redirector_targets": redirector_targets,
+            "old_referencers": old_references,
+            "unsaved_packages": unsaved,
+            "success": success,
+        })
+        source_folder = item.get("source_folder", source.rsplit("/", 1)[0])
+        if source_folder != "/Game":
+            source_folder = _move_path(source_folder)
+        if not source.casefold().startswith(source_folder.casefold() + "/"):
+            raise RuntimeError("清单的 source_folder 不是源资产父目录: " + source)
+        source_folders.add(source_folder)
+
+    folders = []
+    for folder in sorted(source_folders):
+        if any(folder.casefold().startswith(other.casefold() + "/") for other in source_folders if other != folder):
+            continue
+        directory = os.path.dirname(_move_filename(folder + "/__FolderProbe"))
+        remaining_files = []
+        if os.path.isdir(directory):
+            for root, directories, files in os.walk(directory, followlinks=False):
+                remaining_files.extend(os.path.join(root, name) for name in files)
+                remaining_files.extend(os.path.join(root, name) for name in directories if os.path.islink(os.path.join(root, name)))
+        registered = [str(data.package_name) for data in registry.get_assets_by_path(folder, recursive=True)]
+        folders.append({
+            "folder": folder,
+            "remaining_files": sorted(remaining_files),
+            "remaining_packages": sorted(set(registered)),
+            "empty_on_disk_and_registry": not remaining_files and not registered,
+        })
+    report = {
+        "read_only": True,
+        "asset_count": len(results),
+        "success": all(item["success"] for item in results),
+        "results": results,
+        "source_folders": folders,
+    }
+    unreal.log("[BBBAssetMoveVerify]{} {} 个资产".format("PASS" if report["success"] else "FAIL", len(results)))
+    return json.dumps(report, ensure_ascii=False)
+
+
+def _move_file_sha256(path):
+    """/** @param path 精确包文件 @return 当前文件真实摘要 */"""
+    with open(path, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+def _cleanup_empty_move_sources(report, source_paths):
+    """
+    /**
+     * 只清理本次已成功移动且完全空的原包 不改正式目标
+     * @param report	已保存实际目标与引用者的移动报告
+     * @param packages	逐项确认没有任何子对象的原包
+     * @return 原生重载及旧文件删除证据
+     */
+    """
+    registry = _move_registry()
+    sources = set(source_paths)
+    rows = [item for item in report["assets"] if item["source"] in sources]
+    result = {"packages": sorted(sources), "native_cleanup": False, "deleted": []}
+    if not source_paths:
+        return result
+    if len(rows) != len(sources) or {item["source"] for item in rows} != sources:
+        raise RuntimeError("空原包清理缺少唯一迁移映射")
+    moves = []
+    for item in rows:
+        destination_file = item.get("destination_file") or _move_existing_filename(item["destination"])
+        source_file = item.get("source_file") or _move_existing_filename(item["source"])
+        if not os.path.isfile(destination_file) or _move_file_sha256(source_file) != item["source_sha256"]:
+            raise RuntimeError("空原包清理缺少已保存目标或原文件摘要变化: " + item["source"])
+        if set(_move_referencers(registry, item["source"])) - sources:
+            raise RuntimeError("空原包仍有组外引用 拒绝清理: " + item["source"])
+        moves.append(unreal.BBBAssetMoveCleanupEntry(
+            source_package_path=item["source"],
+            destination_package_path=item["destination"],
+            source_file_sha256=item["source_sha256"]))
+    native_result = json.loads(unreal.BBBAssetRepairEditorLibrary.cleanup_empty_asset_packages(moves))
+    if not native_result.get("success"):
+        raise RuntimeError("已移动空原包的引擎清理失败: " + json.dumps(native_result, ensure_ascii=False))
+    result["native_cleanup"] = True
+    registry.scan_paths_synchronous(sorted({path.rsplit("/", 1)[0] for path in sources}), force_rescan=True)
+    for path in sorted(sources):
+        if any(os.path.isfile(_move_filename(path, extension)) for extension in (".uasset", ".umap")) or registry.get_assets_by_package_name(path):
+            raise RuntimeError("已移动原包仍存在: " + path)
+        result["deleted"].append(path)
+    return result
+
+
+def _persist_asset_moves(report, source_packages, loaded_assets, referencer_packages, collected_empty_sources=()):
+    """
+    /**
+     * 原生重命名后显式保存目标 引用者及原包 再刷新精确目录
+     * @param report	原生移动报告
+     * @param source_packages	移动前保留的原包对象
+     * @param loaded_assets	移动后的实际资产对象
+     * @param referencer_packages	移动前完整加载的引用者包对象
+     * @return 保存状态及实际包清单 失败不自动重试
+     */
+    """
+    packages = {}
+    for asset in loaded_assets:
+        package = asset.get_outermost()
+        packages[package.get_path_name()] = package
+    for package in referencer_packages:
+        packages[package.get_path_name()] = package
+    renamed = {item["source"] for item in report.get("object_results", []) if item["renamed"]}
+    children = {package.get_path_name(): [] for package in source_packages}
+    for obj in unreal.ObjectIterator():
+        outer = obj.get_outermost()
+        path = outer.get_path_name()
+        if path in children and obj != outer:
+            children[path].append(obj)
+    empty_sources = []
+    for package in source_packages:
+        path = package.get_path_name()
+        if path in renamed and not children[path] and os.path.isfile(_move_existing_filename(path)):
+            empty_sources.append(package)
+            packages.pop(path, None)
+            continue
+        packages[path] = package
+    allowed = set(report["referencer_packages"])
+    allowed.update(item[key] for item in report["assets"] for key in ("source", "destination"))
+    unexpected = sorted(set(packages) - allowed)
+    if unexpected:
+        raise RuntimeError("原生移动产生范围外包 拒绝保存: " + str(unexpected))
+    result = {"success": False, "phase": "saving", "requested_packages": list(packages),
+        "saved_packages": [], "already_saved_packages": [], "failures": [], "empty_sources": [package.get_path_name() for package in empty_sources] + list(collected_empty_sources)}
+    report["persistence"] = result
+    dirty_packages = set(_move_dirty_packages(list(allowed)))
+    for path, candidate in packages.items():
+        if path not in dirty_packages and os.path.isfile(_move_existing_filename(path)):
+            result["already_saved_packages"].append(path)
+            continue
+        try:
+            if not unreal.EditorLoadingAndSavingUtils.save_packages([candidate], False):
+                raise RuntimeError("SAVE_PACKAGE_FAILED")
+            result["saved_packages"].append(path)
+            if path in renamed:
+                result.setdefault("saved_source_sha256", {})[path] = _move_file_sha256(_move_existing_filename(path))
+        except Exception as error:
+            result["failures"].append({"package": path, "code": "SAVE_FAILED", "error": str(error)})
+    result["success"] = not result["failures"]
+    if result["success"]:
+        pending = set(_move_dirty_packages(list(allowed)))
+        empty_paths = set(result["empty_sources"])
+        if pending - empty_paths:
+            result["unsaved_packages"] = sorted(pending)
+            result["success"] = False
+            return result
+        registry = _move_registry()
+        registry.scan_paths_synchronous(sorted({path.rsplit("/", 1)[0] for path in packages}), force_rescan=True)
+        source_packages.clear()
+        empty_sources.clear()
+        referencer_packages.clear()
+        packages.clear()
+        package = None
+        outer = None
+        obj = None
+        result["phase"] = "source_cleanup"
+        result["empty_source_cleanup"] = _cleanup_empty_move_sources(report, sorted(empty_paths))
+    result["unsaved_packages"] = _move_dirty_packages(list(allowed))
+    result["success"] = result["success"] and not result["unsaved_packages"]
+    if result["success"]:
+        result["phase"] = "verified"
+    return result
 
 
 def _resume_asset_moves(report):
@@ -1008,7 +1055,7 @@ def _resume_asset_moves(report):
         destination = _move_path(item["destination"])
         if item["source_object"] != source + "." + source.rsplit("/", 1)[-1] or item["destination_object"] != destination + "." + destination.rsplit("/", 1)[-1]:
             raise McpExecutionError("rejected", "MOVE_RECOVERY_INVALID", "迁移对象身份不符")
-        filename = _move_filename(source)
+        filename = _move_existing_filename(source)
         if os.path.isfile(filename):
             if _move_file_sha256(filename) != item["source_sha256"]:
                 raise McpExecutionError("rejected", "MOVE_SOURCE_CHANGED", "迁移源文件摘要变化", {"package": source})
@@ -1086,7 +1133,7 @@ def _execute_asset_moves(report):
                 raise RuntimeError("源资产类型与预检不一致: " + item["source"])
             loaded_assets.append(asset)
             source_packages.append(asset.get_outermost())
-            item["source_sha256"] = _move_file_sha256(_move_filename(item["source"]))
+            item["source_sha256"] = _move_file_sha256(item.get("source_file") or _move_existing_filename(item["source"]))
             renames.append(unreal.AssetRenameData(
                 asset=asset,
                 new_package_path=item["destination"].rsplit("/", 1)[0],
@@ -1151,23 +1198,6 @@ def _execute_asset_moves(report):
 
 @unreal.uclass()
 class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
-    @mcp_tool
-    @staticmethod
-    def import_external_packages(content_directory: str, relative_packages: list[str], destination_root: str, dry_run: bool = True) -> str:
-        """
-        /**
-         * @param content_directory	外部 Content 目录
-         * @param relative_packages	明确相对包名
-         * @param destination_root	第三方目标包根
-         * @param dry_run	只预检
-         * @return 原生引用重写与来源指纹核验结果
-         */
-        """
-        import importlib
-        import BBBExternalPackageImport
-        return json.dumps(importlib.reload(BBBExternalPackageImport).import_packages(
-            content_directory, relative_packages, destination_root, dry_run), ensure_ascii=False)
-
     """提供精确限定资产范围的维护工具"""
 
     @mcp_tool
@@ -1235,7 +1265,24 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def delete_ownerless_world_external_packages(package_paths: list[str], backup_directory: str, dry_run: bool = True) -> str:
+    def import_external_packages(content_directory: str, relative_packages: list[str], destination_root: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * @param content_directory	外部 Content 目录
+         * @param relative_packages	明确相对包名
+         * @param destination_root	第三方目标包根
+         * @param dry_run	只预检
+         * @return 原生引用重写与来源指纹核验结果
+         */
+        """
+        import importlib
+        import BBBExternalPackageImport
+        return json.dumps(importlib.reload(BBBExternalPackageImport).import_packages(
+            content_directory, relative_packages, destination_root, dry_run), ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def delete_ownerless_external_actor_packages(package_paths: list[str], backup_directory: str, dry_run: bool = True) -> str:
         """
         /**
          * 备份后原生清理所属关卡缺失且没有组外引用的外部 Actor 历史文件
@@ -1245,7 +1292,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
          * @return 原件哈希 原生删除结果和剩余文件
          */
         """
-        return _delete_ownerless_external_packages(package_paths, backup_directory, dry_run, _world_external_package_path)
+        return _delete_ownerless_external_packages(package_paths, backup_directory, dry_run, _external_actor_package_path)
 
     @mcp_tool
     @staticmethod
@@ -1283,7 +1330,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def inspect_world_external_package_metadata(package_paths: list[str]) -> str:
+    def inspect_external_actor_package_metadata(package_paths: list[str]) -> str:
         """
         /**
          * 只读核对外部 Actor 包注册信息与引用 不加载缺失所属关卡的对象
@@ -1296,7 +1343,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         registry = _move_registry()
         rows = []
         for requested in package_paths:
-            path = _world_external_package_path(requested)
+            path = _external_actor_package_path(requested)
             records = [{"object": path + "." + str(record.asset_name), "class_path": _move_class_path(record.asset_class_path)} for record in registry.get_assets_by_package_name(path)]
             rows.append({"package": path, "records": records, "referencers": _move_referencers(registry, path)})
         report = {"read_only": True, "packages": rows}
@@ -1305,7 +1352,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def inspect_world_external_packages(package_paths: list[str]) -> str:
+    def inspect_external_actor_packages(package_paths: list[str]) -> str:
         """
         /**
          * 读取明确外部 Actor 的实际身份与父级连接 不保存或修改包
@@ -1320,7 +1367,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         registry = _move_registry()
         rows = []
         for requested in package_paths:
-            path = _world_external_package_path(requested)
+            path = _external_actor_package_path(requested)
             records = list(registry.get_assets_by_package_name(path))
             actors = []
             for record in records:
@@ -1367,7 +1414,13 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
          * @return 前置条件与引擎清理后的磁盘结果
          */
         """
-        package = _move_path(package_path)
+        if package_path.startswith("/Game/__ExternalActors__/"):
+            package = _external_actor_package_path(package_path)
+            owner = "/Game/" + "/".join(package.split("/")[3:-3])
+            if os.path.exists(_move_filename(owner, ".umap")) or _move_registry().get_assets_by_package_name(owner):
+                raise RuntimeError("外部包所属地图仍存在")
+        else:
+            package = _move_path(package_path)
         if _move_dirty_packages([package_path]) or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
             raise RuntimeError("存在脏包或 PIE 拒绝清理元数据包")
         registry = _move_registry()
@@ -1582,7 +1635,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
     def inspect_content_dependency_integrity(asset_paths: list[str]) -> str:
         """
         /**
-         * 只读核验资产注册表中的项目硬软包引用是否存在于物理目录
+         * 只读核验资产注册表中的项目硬软包及管理引用是否存在于物理目录
          * @param asset_paths	明确包路径列表 最多 5000 项
          * @return 缺失包与实际引用者 不加载或保存资产
          */
@@ -1593,7 +1646,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         packages = []
         for path in asset_paths:
             if path.startswith("/Game/__ExternalActors__/"):
-                packages.append(_world_external_package_path(path))
+                packages.append(_external_actor_package_path(path))
                 continue
 
             if path.startswith("/Game/__ExternalObjects__/"):
@@ -1616,6 +1669,15 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             include_soft_management_references=False,
             include_hard_management_references=False,
         )
+        management_options = unreal.AssetRegistryDependencyOptions(
+            include_game_package_references=False,
+            include_editor_only_package_references=False,
+            include_soft_package_references=False,
+            include_hard_package_references=False,
+            include_searchable_names=False,
+            include_soft_management_references=True,
+            include_hard_management_references=True,
+        )
         existence = {}
         missing_packages = set()
         referencers = []
@@ -1623,7 +1685,8 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             missing = set()
             hard = {str(name) for name in registry.get_dependencies(package, hard_options) or []}
             soft = {str(name) for name in registry.get_dependencies(package, soft_options) or []}
-            for dependency in hard | soft:
+            managed = {str(name) for name in registry.get_dependencies(package, management_options) or []}
+            for dependency in hard | soft | managed:
                 if not dependency.startswith("/Game/"):
                     continue
 
@@ -1635,9 +1698,9 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
             if missing:
                 missing_packages.update(missing)
-                referencers.append({"package": package, "missing_dependencies": sorted(missing), "missing_hard_dependencies": sorted(missing.intersection(hard)), "missing_soft_dependencies": sorted(missing.intersection(soft))})
+                referencers.append({"package": package, "missing_dependencies": sorted(missing), "missing_hard_dependencies": sorted(missing.intersection(hard)), "missing_soft_dependencies": sorted(missing.intersection(soft)), "missing_management_dependencies": sorted(missing.intersection(managed))})
 
-        return json.dumps({"read_only": True, "checked_count": len(packages), "missing_packages": sorted(missing_packages), "referencers": referencers, "success": not missing_packages}, ensure_ascii=False)
+        return json.dumps({"read_only": True, "checked_count": len(packages), "missing_packages": sorted(missing_packages), "referencers": referencers, "integrity_ok": not missing_packages}, ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
@@ -1956,6 +2019,15 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         dirty = set(_move_dirty_packages())
         results = []
         loaded_children = {path: [] for path in asset_paths}
+        management = unreal.AssetRegistryDependencyOptions(
+            include_game_package_references=False,
+            include_editor_only_package_references=False,
+            include_soft_package_references=False,
+            include_hard_package_references=False,
+            include_searchable_names=False,
+            include_soft_management_references=True,
+            include_hard_management_references=True,
+        )
         for obj in unreal.ObjectIterator():
             outer = obj.get_outermost().get_name()
             if outer in loaded_children:
@@ -1990,6 +2062,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
                 "loaded_child_count": len(loaded_children[package]),
                 "loaded_children": sorted(loaded_children[package])[:64],
                 "referencers": _move_referencers(registry, package),
+                "management_referencers": sorted(str(name) for name in registry.get_referencers(package, management) or []),
                 "soft_referencers": sorted(soft_referencers),
                 "dirty": package in dirty,
                 "file_exists": any(os.path.isfile(_move_filename(package, extension)) for extension in (".uasset", ".umap")),
@@ -2102,6 +2175,50 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def fixup_redirector_referencers(asset_paths: list[str], dry_run: bool = True) -> str:
+        """
+        /**
+         * 使用 AssetTools 原生 FixupReferencers 固化硬软引用后保留重定向器
+         * @param asset_paths	已备份的重定向器包路径 单批最多 64 项
+         * @param dry_run	仅核验重定向器与引用者 不执行修复
+         * @return 引用者清单与原生修复结果
+         */
+        """
+        if not asset_paths or len(asset_paths) > 64 or len(set(asset_paths)) != len(asset_paths):
+            raise RuntimeError("必须提供 1 至 64 个不重复重定向包")
+        registry = _move_registry()
+        if _move_dirty_packages(asset_paths) or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+            raise RuntimeError("脏包或 PIE 期间拒绝修复引用")
+        redirectors = []
+        references = set()
+        for requested in asset_paths:
+            path = _move_path(requested)
+            records = registry.get_assets_by_package_name(path)
+            if not records or any(_move_class_path(data.asset_class_path) != "/Script/CoreUObject.ObjectRedirector" for data in records):
+                raise RuntimeError("包不完全由重定向器组成: " + path)
+            for data in records:
+                object_path = path + "." + str(data.asset_name)
+                obj = unreal.load_object(None, object_path, follow_redirectors=False)
+                if obj is None or obj.get_class().get_name() != "ObjectRedirector":
+                    raise RuntimeError("不能加载精确跳转对象: " + object_path)
+                redirectors.append(obj)
+            references.update(_move_referencers(registry, path))
+        report = {"dry_run": dry_run, "redirectors": list(asset_paths), "referencers": sorted(references), "redirector_object_count": len(redirectors)}
+        if dry_run:
+            report["success"] = True
+            return json.dumps(report, ensure_ascii=False)
+        require_asset_write(set(asset_paths) | references, [])
+        if not unreal.BBBAssetRepairEditorLibrary.fixup_redirector_referencers(redirectors):
+            raise RuntimeError("原生 FixupReferencers 未完成")
+        registry.scan_paths_synchronous(sorted({path.rsplit("/", 1)[0] for path in asset_paths} | {path.rsplit("/", 1)[0] for path in references}), force_rescan=True)
+        report["remaining"] = {path: _move_referencers(registry, path) for path in asset_paths}
+        report["dirty_packages"] = _move_dirty_packages(list(asset_paths) + list(references))
+        report["success"] = not any(report["remaining"].values()) and not report["dirty_packages"]
+        unreal.log("[BBBRedirectorFixupReferencers]{}".format("PASS" if report["success"] else "FAIL"))
+        return json.dumps(report, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def fixup_redirector_references(asset_paths: list[str], dry_run: bool = True) -> str:
         """
         /**
@@ -2209,7 +2326,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
                     targets.add(generated_target)
                     targets.add(default_target)
             references.update(_move_referencers(registry, path))
-        selected = [_world_external_package_path(path) for path in referencer_paths]
+        selected = [_external_actor_package_path(path) for path in referencer_paths]
         _require_external_actor_world_owners(registry, selected)
         if not set(selected).issubset(references):
             raise RuntimeError("本批包含不是当前重定向器引用者的外部 Actor 包")
@@ -2252,6 +2369,125 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         report["dirty_packages"] = _move_dirty_packages(list(asset_paths) + list(referencer_paths))
         report["success"] = not report["dirty_packages"] and not any(report["remaining_selected"].values())
         unreal.log("[BBBExternalActorRedirectorFixup]{} 保存 {} 个外部 Actor 包".format("PASS" if report["success"] else "FAIL", len(report["saved"])))
+        return json.dumps(report, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
+    def rewrite_external_actor_content_prefix(referencer_paths: list[str], old_prefix: str, new_prefix: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * 改写明确外部 Actor 包里的内容前缀 覆盖查找路径 软对象路径 无点包路径和 HLOD 构建报告
+         * @param referencer_paths	已备份的外部 Actor 包 单批最多 8 个
+         * @param old_prefix	旧内容目录前缀 不含对象名
+         * @param new_prefix	已存在的新内容目录前缀
+         * @param dry_run	只读磁盘 不加载不保存
+         * @return 本批保存包 未改写残留与拒绝原因
+         */
+        """
+        if not referencer_paths or len(referencer_paths) > 8 or len(set(referencer_paths)) != len(referencer_paths):
+            raise RuntimeError("必须提供 1 至 8 个不重复外部 Actor 包")
+        old_prefix = _move_path(old_prefix)
+        new_prefix = _move_path(new_prefix)
+        if old_prefix == new_prefix or not old_prefix.startswith("/Game/") or not new_prefix.startswith("/Game/"):
+            raise RuntimeError("内容前缀必须是不同的 /Game 目录")
+        content_root = os.path.realpath(unreal.Paths.project_content_dir())
+        new_root = os.path.realpath(os.path.join(content_root, new_prefix[len("/Game/"):]))
+        if os.path.commonpath([content_root, new_root]) != content_root or not os.path.isdir(new_root):
+            raise RuntimeError("新内容目录不存在: " + new_prefix)
+        selected = [_external_actor_package_path(path) for path in referencer_paths]
+        registry = _move_registry()
+        _require_external_actor_world_owners(registry, selected)
+        if _move_dirty_packages(selected) or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+            raise RuntimeError("脏包或 PIE 期间拒绝改写外部 Actor 内容路径")
+        token = old_prefix.encode("ascii")
+        present = []
+        for path in selected:
+            data = open(_move_filename(path), "rb").read()
+            if token in data:
+                present.append(path)
+        report = {"dry_run": dry_run, "old_prefix": old_prefix, "new_prefix": new_prefix, "matched": present, "saved": [], "unchanged": [], "success": False}
+        if dry_run:
+            report["success"] = len(present) == len(selected)
+            return json.dumps(report, ensure_ascii=False)
+        if len(present) != len(selected):
+            raise RuntimeError("本批含有不含旧前缀的外部 Actor 包")
+        require_asset_write(selected, [])
+        for path in selected:
+            data = open(_move_filename(path), "rb").read()
+            redirect_map = {}
+            missing = []
+            start = 0
+            while True:
+                index = data.find(token, start)
+                if index < 0:
+                    break
+                end = index
+                while end < len(data) and 32 <= data[end] <= 126:
+                    end += 1
+                text = data[index:end].decode("ascii")
+                if " (" in text:
+                    text = text.split(" (", 1)[0]
+                start = end
+                if not text.startswith(old_prefix + "/"):
+                    continue
+                destination = new_prefix + text[len(old_prefix):]
+                if "." not in text:
+                    if os.path.isfile(_move_filename(destination)):
+                        redirect_map[unreal.SoftObjectPath(text)] = unreal.SoftObjectPath(destination)
+                    continue
+                destination_package = destination.split(".", 1)[0]
+                if not os.path.isfile(_move_filename(destination_package)):
+                    missing.append(text)
+                    continue
+                redirect_map[unreal.SoftObjectPath(text)] = unreal.SoftObjectPath(destination)
+            if missing:
+                report["blocked"] = "目标资产不存在 未保存: " + path + " " + json.dumps(sorted(set(missing)), ensure_ascii=False)
+                unreal.log_error("[BBBExternalActorPrefix]目标缺失 不保存")
+                return json.dumps(report, ensure_ascii=False)
+            package = unreal.load_package(path)
+            if package is None or package.get_path_name() != path:
+                raise RuntimeError("无法加载精确外部 Actor 包: " + path)
+            for obj in unreal.ObjectIterator():
+                if obj.get_outermost() != package or not isinstance(obj, unreal.Actor):
+                    continue
+                try:
+                    rules = list(obj.get_editor_property("MaterialNamingRules"))
+                except Exception:
+                    continue
+                updated = []
+                dirty = False
+                for rule in rules:
+                    search_path = str(rule.get_editor_property("SearchPath"))
+                    if search_path == old_prefix or search_path.startswith(old_prefix + "/"):
+                        rule.set_editor_property("SearchPath", new_prefix + search_path[len(old_prefix):])
+                        dirty = True
+                    updated.append(rule)
+                if dirty:
+                    obj.modify()
+                    obj.set_editor_property("MaterialNamingRules", updated)
+            if redirect_map:
+                unreal.AssetToolsHelpers.get_asset_tools().rename_referencing_soft_object_paths([package], redirect_map)
+            for obj in unreal.ObjectIterator():
+                if obj.get_outermost() != package:
+                    continue
+                try:
+                    report_text = obj.get_editor_property("HLODBuildReport")
+                except Exception:
+                    continue
+                report_value = str(report_text)
+                if old_prefix not in report_value:
+                    continue
+                obj.modify()
+                obj.set_editor_property("HLODBuildReport", report_value.replace(old_prefix, new_prefix))
+            if not unreal.EditorLoadingAndSavingUtils.save_packages([package], False):
+                report["blocked"] = "保存失败 请核对已保存包 不自动重试: " + path
+                unreal.log_error("[BBBExternalActorPrefix]保存失败 不自动重试")
+                return json.dumps(report, ensure_ascii=False)
+            report["saved"].append(path)
+        leftovers = [path for path in selected if token in open(_move_filename(path), "rb").read()]
+        report["leftovers"] = leftovers
+        report["success"] = not leftovers and not _move_dirty_packages(selected)
+        unreal.log("[BBBExternalActorPrefix]{} 保存 {} 个外部 Actor 包".format("PASS" if report["success"] else "FAIL", len(report["saved"])))
         return json.dumps(report, ensure_ascii=False)
 
     @mcp_tool
@@ -2481,12 +2717,19 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def move_assets_batch(moves_json: str, dry_run: bool = True) -> str:
+    def move_assets_batch(moves_json: str, dry_run: bool = True, defer_referencers: bool = False) -> str:
         """预检并按给定顺序批量移动资产或目录"""
         registry = _move_registry()
         report = _plan_asset_moves(_move_requests(moves_json), registry)
         report["dry_run"] = dry_run
         report["executed"] = False
+        if defer_referencers:
+            if len(report["assets"]) != 1:
+                raise RuntimeError("分批重存只允许一个核心资产")
+            item = report["assets"][0]
+            if item["class_path"] not in ("/Script/Engine.Skeleton", "/Script/Engine.SkeletalMesh") or item["source"].split("/")[-1] != item["destination"].split("/")[-1]:
+                raise RuntimeError("只允许同名骨架或骨骼网格迁移")
+            report["deferred_referencers"] = True
         if dry_run:
             unreal.log("[BBBAssetMove]预览 {} 个资产 {} 个阻断项".format(report["asset_count"], len(report["blockers"])))
             return json.dumps(report, ensure_ascii=False)
@@ -2496,11 +2739,128 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             unreal.log_error("[BBBAssetMove]预检拒绝 " + json.dumps(report["blockers"], ensure_ascii=False))
             return json.dumps(report, ensure_ascii=False)
 
+        if defer_referencers:
+            source, target = item["source"], item["destination"]
+            require_asset_write([source], [target])
+            asset = unreal.EditorAssetLibrary.load_asset(item["source_object"])
+            if not asset or asset.get_path_name() != item["source_object"] or _move_dirty_packages():
+                raise RuntimeError("源路径变化或存在未保存包")
+            item["source_sha256"] = _move_file_sha256(item["source_file"])
+            error = unreal.BBBAssetRepairEditorLibrary.move_skeletal_asset_for_resave(asset, target)
+            registry.scan_files_synchronous([item["source_file"], item["destination_file"]], force_rescan=True)
+            old = registry.get_assets_by_package_name(source)
+            new = registry.get_assets_by_package_name(target)
+            if (error or len(old) != 1 or len(new) != 1
+                    or _move_class_path(old[0].asset_class_path) != "/Script/CoreUObject.ObjectRedirector"
+                    or str(old[0].get_tag_value("DestinationObject")) != item["class_path"] + "'" + item["destination_object"] + "'"
+                    or _move_class_path(new[0].asset_class_path) != item["class_path"]
+                    or asset.get_path_name() != item["destination_object"] or _move_dirty_packages()):
+                from MCP.mcp_result import McpExecutionError
+                raise McpExecutionError("partial", "ASSET_MOVE_INCOMPLETE", error or "分批移动回读失败", {"report": report})
+            report.update(executed=True, success=True, pending_referencers=_move_referencers(registry, source))
+            return json.dumps(report, ensure_ascii=False)
         return _execute_asset_moves(report)
 
     @mcp_tool
     @staticmethod
-    def move_partitioned_world(source_package: str, destination_package: str, dry_run: bool = True) -> str:
+    def inspect_map_meshes(expected_level: str, package_paths: list[str], freeze: bool = False) -> str:
+        """
+        /**
+         * 检查已加载外部 Actor 组件 可将已落位建筑和道路固定为静态
+         * @param expected_level 当前地图
+         * @param package_paths 单个地图中的外部 Actor 包
+         * @param freeze 仅对独立建筑或道路执行
+         * @return 组件清单与保存包
+         */
+        """
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if not world or world.get_outermost().get_name() != expected_level or _move_dirty_packages() or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+            raise RuntimeError("要求干净的当前地图")
+        if not 1 <= len(package_paths) <= 64 or len(set(package_paths)) != len(package_paths):
+            raise RuntimeError("需要明确的外部包")
+        registry = _move_registry()
+        rows, actors, packages = [], [], []
+        for path in package_paths:
+            path = _external_actor_package_path(path)
+            if not path.startswith("/Game/__ExternalActors__/" + expected_level[6:] + "/"):
+                raise RuntimeError("地图归属不符")
+            records = list(registry.get_assets_by_package_name(path))
+            if len(records) != 1:
+                raise RuntimeError("要求独立 Actor 记录")
+            actor = unreal.find_object(None, world.get_path_name() + ":PersistentLevel." + str(records[0].asset_name))
+            if not isinstance(actor, unreal.Actor) or actor.get_world() != world:
+                raise RuntimeError("外部对象未加载 " + path)
+            kind = actor.get_class().get_name()
+            if freeze and (kind not in ("BP_BBB_BuildingFloorGenerator_C", "BP_BBB_RoadSimpleSplineBrush_C") or actor.get_attach_parent_actor()):
+                raise RuntimeError("只可固定独立生成器 " + path)
+            package = unreal.load_package(path)
+            if not package or package.get_name() != path:
+                raise RuntimeError("未加载精确包")
+            packages.append(package)
+            actors.append(actor)
+            components = actor.get_components_by_class(unreal.SceneComponent)
+            rows.append(dict(name=actor.get_name(), label=actor.get_actor_label(), children=len(actor.get_attached_actors()),
+                parent=bool(actor.get_attach_parent_actor()), tags=[str(t) for t in actor.tags],
+                components=[(c.get_class().get_name(), c.get_name(), str(c.mobility), c.static_mesh.get_name() if isinstance(c,unreal.StaticMeshComponent) and c.static_mesh else "") for c in components]))
+        if freeze:
+            require_asset_write(package_paths)
+            for actor in actors:
+                actor.modify()
+                if actor.get_class().get_name() == "BP_BBB_BuildingFloorGenerator_C":
+                    actor.freeze_meshes_as_static()
+                else:
+                    actor.root_component.set_mobility(unreal.ComponentMobility.STATIC)
+                    for comp in actor.get_components_by_class(unreal.SplineMeshComponent):
+                        if comp.component_has_tag("BBB_RoadSimpleSplineMesh"):
+                            comp.set_mobility(unreal.ComponentMobility.STATIC)
+            if not unreal.EditorLoadingAndSavingUtils.save_packages(packages, False):
+                raise RuntimeError("外部包保存未完成")
+        return json.dumps(dict(rows=rows, frozen=freeze, dirty=_move_dirty_packages()))
+
+    @mcp_tool
+    @staticmethod
+    def check_editor_map(package_path: str) -> str:
+        """
+        /**
+         * 在无脏包时切换到指定地图并执行编辑器 Map Check
+         * @param package_path 真实地图路径
+         * @return 实际加载路径和检查后的脏包 详细结果读取 MapCheck 日志
+         */
+        """
+        path = _move_path(package_path)
+        if not os.path.isfile(_move_filename(path, ".umap")) or _move_dirty_packages() or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+            raise RuntimeError("要求真实地图 无脏包且不在 PIE 中")
+        world = unreal.EditorLoadingAndSavingUtils.load_map(path)
+        if not world or world.get_outermost().get_name() != path:
+            raise RuntimeError("地图加载未通过")
+        unreal.SystemLibrary.execute_console_command(world, "MAP CHECK")
+        return json.dumps(dict(loaded=path, dirty=_move_dirty_packages()))
+
+    @mcp_tool
+    @staticmethod
+    def review_missing_soft_paths(package_path: str, optional_paths: list[str], dry_run: bool = True) -> str:
+        """
+        /**
+         * 核对缺失软引用的实际持有对象 只清除已核实的可选路径
+         * @param package_path 单个包
+         * @param optional_paths 完整对象路径 仅检查时可为空
+         * @param dry_run 只检查
+         * @return 持有对象和缺失路径
+         */
+        """
+        path = _external_actor_package_path(package_path) if package_path.startswith("/Game/__ExternalActors__/") else _move_path(package_path)
+        if _move_dirty_packages() or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+            raise RuntimeError("存在脏包或 PIE")
+        if not dry_run:
+            require_asset_write([path])
+        result = unreal.BBBAssetRepairEditorLibrary.review_missing_soft_paths(path, optional_paths, not dry_run)
+        if not dry_run:
+            _move_registry().scan_files_synchronous([_move_existing_filename(path)], force_rescan=True)
+        return result
+
+    @mcp_tool
+    @staticmethod
+    def move_partitioned_world(source_package: str, destination_package: str, dry_run: bool = True, failed_outputs_json: str = "{}", resolve_empty_layer_duplicate: bool = False) -> str:
         """
         /**
          * 使用原生分区构建器迁移明确关卡并核验外部包数量
@@ -2528,6 +2888,39 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         for extension in (".umap", ".uasset", ".ini"):
             if os.path.exists(_move_filename(destination, extension)):
                 raise RuntimeError("目标磁盘文件已存在")
+        if failed_outputs_json and failed_outputs_json != "{}":
+            outputs = json.loads(failed_outputs_json)
+            if not isinstance(outputs, dict) or not 1 <= len(outputs) <= 5000:
+                raise RuntimeError("必须提供失败批次的精确外部包及摘要")
+            selected = set(outputs)
+            folders = set()
+            for package, digest in outputs.items():
+                if not any(package.startswith("/Game/" + anchor + "/" + world[6:] + "/") for anchor in ("__ExternalActors__", "__ExternalObjects__") for world in (source, destination)):
+                    raise RuntimeError("包路径超出迁移范围")
+                if not re.fullmatch(r"/Game/[\w+/-]+", package) or _move_file_sha256(_move_filename(package)) != digest:
+                    raise RuntimeError("路径或摘要不匹配 " + package)
+                outside = set(_move_referencers(registry, package)) - selected
+                if outside == {source} and package.startswith("/Game/__ExternalActors__/" + source[6:] + "/"):
+                    records = registry.get_assets_by_package_name(package)
+                    if len(records) == 1 and _move_class_path(records[0].asset_class_path) == "/Script/GPULightmass.GPULightmassSettingsActor":
+                        with open(source_file, "rb") as stream:
+                            data = stream.read()
+                        markers = ("GPULightmass", package.rsplit("/", 1)[1])
+                        if not any(marker.encode(codec) in data for marker in markers for codec in ("utf-8", "utf-16-le")):
+                            outside.clear()
+                if outside:
+                    raise RuntimeError("残留包仍有外部引用 " + package)
+                folders.add(package.rsplit("/", 1)[0])
+            if _move_dirty_packages():
+                raise RuntimeError("存在未保存包，拒绝清理")
+            if dry_run:
+                return json.dumps({"dry_run": True, "count": len(outputs)})
+            require_asset_write(selected)
+            if not unreal.BBBAssetRepairEditorLibrary.remove_failed_world_outputs(source, destination, list(outputs), list(outputs.values())):
+                raise RuntimeError("原生清理未完成，须核对实际文件")
+            registry.scan_paths_synchronous(sorted(folders), force_rescan=True)
+            remaining = [p for p in selected if os.path.exists(_move_filename(p)) or registry.get_assets_by_package_name(p)]
+            return json.dumps({"success": not remaining, "remaining": remaining, "count": len(outputs)})
         external = {}
         scan_folders = [source.rsplit("/", 1)[0], destination.rsplit("/", 1)[0]]
         packages = {source}
@@ -2556,7 +2949,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         if dry_run:
             return json.dumps(report, ensure_ascii=False)
         require_asset_write(packages, [destination])
-        report["native"] = json.loads(unreal.BBBAssetRepairEditorLibrary.move_partitioned_world(source, destination))
+        report["native"] = json.loads(unreal.BBBAssetRepairEditorLibrary.move_partitioned_world(source, destination, resolve_empty_layer_duplicate))
         report["executed"] = report["native"].get("executed", False)
         registry.scan_paths_synchronous(scan_folders, force_rescan=True)
         targets = _move_primary_assets(registry.get_assets_by_package_name(destination))
@@ -2565,7 +2958,9 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         for entry in external.values():
             entry["remaining_source_files"] = sorted(os.path.join(root, name) for root, directories, names in os.walk(entry["source_directory"], followlinks=False) for name in names if name.endswith(".uasset"))
             entry["destination_files"] = sorted(os.path.join(root, name) for root, directories, names in os.walk(entry["destination_directory"], followlinks=False) for name in names if name.endswith(".uasset"))
-            entry["counts_match"] = len(entry["source_files"]) == len(entry["destination_files"]) and not entry["remaining_source_files"]
+            retired = report["native"].get("retired_empty_layer")
+            removed = int(bool(retired and resolve_empty_layer_duplicate and retired.startswith(entry["source_folder"] + "/")))
+            entry["counts_match"] = len(entry["source_files"]) == len(entry["destination_files"]) + removed and not entry["remaining_source_files"]
         report["dirty_packages"] = _move_dirty_packages([source, destination])
         report["success"] = report["native"].get("success", False) and report["destination_registered"] and report["destination_file_exists"] and all(entry["counts_match"] for entry in external.values()) and not report["dirty_packages"]
         if not report["success"]:
@@ -3037,6 +3432,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         return unreal.BBBAssetRepairEditorLibrary.repair_foliage_base_cache(path, dry_run)
 
 
+
     @mcp_tool
     @staticmethod
     def delete_unreferenced_project_assets(asset_paths: list[str], expected_sha256: list[str], dry_run: bool = True) -> str:
@@ -3060,7 +3456,15 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
             outside = set(_move_referencers(registry, path)) - set(paths)
             if outside:
                 raise RuntimeError('仍有组外引用 ' + path + ' ' + str(sorted(outside)))
-            filename = _move_filename(path)
+            filename = _move_existing_filename(path)
+            if filename.endswith(".umap"):
+                current = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+                if current and current.get_outermost().get_name() == path:
+                    raise RuntimeError("不能删除活动世界")
+                for anchor in ("__ExternalActors__", "__ExternalObjects__"):
+                    folder = os.path.join(unreal.Paths.project_content_dir(), anchor, path[6:])
+                    if any(files for _, _, files in os.walk(folder)):
+                        raise RuntimeError("地图含外部包，必须使用分区流程")
             with open(filename, 'rb') as handle:
                 actual = hashlib.sha256(handle.read()).hexdigest()
             if actual != expected.lower():

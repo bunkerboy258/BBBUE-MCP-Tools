@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '../../Binaries'),
+    [ValidateSet('BBBMcpSupervisor','BBBMcpService')]
+    [string]$Target = 'BBBMcpSupervisor',
     [string]$TemporaryDirectory = 'E:\BBB_Evac\Saved\temp'
 )
 
@@ -51,9 +53,14 @@ try
         ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib/' + $sdk.Name + '/ucrt/x64'))),
         ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib/' + $sdk.Name + '/um/x64'))),
         'ws2_32.lib')
-    & $compiler @common /EHsc /std:c++17 (Join-Path $nativeRoot 'BBBMcpSupervisor.cpp') `
-        (Join-Path $temporaryPath 'yyjson.obj') ('/Fo' + (Join-Path $temporaryPath 'BBBMcpSupervisor.obj')) `
-        ('/Fe:' + (Join-Path $outputPath 'BBBMcpSupervisor.exe')) @link
+    if ($Target -eq 'BBBMcpService')
+    {
+        $link += 'winsqlite3.lib'
+        $link += 'bcrypt.lib'
+    }
+    & $compiler @common /EHsc /std:c++17 (Join-Path $nativeRoot ($Target + '.cpp')) `
+        (Join-Path $temporaryPath 'yyjson.obj') ('/Fo' + (Join-Path $temporaryPath ($Target + '.obj'))) `
+        ('/Fe:' + (Join-Path $outputPath ($Target + '.exe'))) @link
     if ($LASTEXITCODE -ne 0)
     {
         throw 'MCP 原生构建失败'
@@ -63,4 +70,4 @@ finally
 {
     Remove-Item -LiteralPath $temporaryPath -Recurse -Force
 }
-Join-Path $outputPath 'BBBMcpSupervisor.exe'
+Join-Path $outputPath ($Target + '.exe')

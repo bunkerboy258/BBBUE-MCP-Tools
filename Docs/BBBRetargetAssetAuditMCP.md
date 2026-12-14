@@ -3,7 +3,7 @@
 Bootstrap 统一注册。通过 `find_tools` 搜索 `retarget`，使用 `describe_tool` 获取选中工具的参数。
 
 - `inspect_retargeter(asset_path)` 使用官方控制器读取操作栈的启用状态和设置，返回源目标网格、IK Rig 和 Perforce 连接状态。
-- `inspect_animation_poses(asset_paths, mesh_path="", sample_count=13)` 使用原始动画数据采样根、骨盆和手脚 IK，返回组件空间位置、四元数与 FK/IK 关系。`sample_count=0` 检查全部帧。空网格使用动画骨架。指定网格必须与动画骨架一致。结果仅通过 MCP 返回，不写诊断文件。
+- `inspect_animation_poses(asset_paths, mesh_path="", sample_count=13)` 使用原始动画数据采样根、骨盆、双侧髋膝踝脚尖及手脚 IK，返回组件空间位置、四元数与 FK/IK 关系，可直接比较大腿与小腿方向。`sample_count=0` 检查全部帧。空网格使用动画骨架。指定网格必须与动画骨架一致。结果仅通过 MCP 返回，不写诊断文件。
 
 两者不修改或保存资产。局部 IK 轨道是否恒定不能单独用作失败判据；应与源动画的组件空间关系对照。正式重定向与资产写入应由对应资产工具执行并遵守独占签出规则。
 
@@ -13,7 +13,10 @@ Bootstrap 统一注册。通过 `find_tools` 搜索 `retarget`，使用 `describ
 
 `open_new_assets_for_add(asset_paths)` 仅为明确列出的、尚未纳入版本控制的自有资产打开 Perforce 添加。已打开添加的包直接跳过，受控或存在冲突的包拒绝处理。不提交或操作引用资产。
 
-`retarget_sequences(source_paths, retargeter_path, target_folder, overwrite=False)` 使用官方批量重定向，目标限定在自有目录，不包含引用资产。覆盖必须显式开启，且所有已有目标必须已签出或打开添加。严格核对同名输出，设置目标预览网格并保存；新包打开添加。调用后须对照源动画核验根轨迹、手脚 IK、曲线与通知。
+`retarget_sequences(source_paths, retargeter_path, target_folder, overwrite=False, reference_content_directory="", reference_skeleton_path="", dry_run=False)` 使用官方批量重定向，每批最多 32 条，目标限定在自有目录。外部 Content 来源需同时提供目录和骨架包路径，先加载骨架并核对来源骨架与重定向器源网格骨序；烘焙期间保持独立参考挂载，调用结束后关闭。`dry_run=True` 只核对，不写入。覆盖必须显式开启并满足资产写入策略；逐条预检旧目标与来源时长、浮点曲线，以及旧目标通知、同步标记和非浮点曲线。覆盖时先烘焙到临时目录，验证骨轨和时长；若原生烘焙改变曲线，先在临时动画上恢复旧目标的完整曲线语义。随后仅把非根骨轨原位写入旧动画；旧目标根骨轨保持原样，同时保留旧资产对象、数据库引用、根运动、根锁、加法、播放速率、插值、压缩及通知设置。逐条回读根骨轨和元数据后保存，最后删除临时烘焙资产。拒绝不能无损保持契约的条目；调用方仍需检查手脚 IK 姿势与引用数据库。
 
+`preserve_target_metadata=True` 是同一工具的正式库原位重定向模式，要求 `overwrite=True` 且来源已经在项目内，不接受外部参考目录或骨架参数。它逐条临时烘焙并将全部骨轨（包括 Root）写入既有目标资产，保留目标资产对象、路径、曲线、通知、同步标记、根运动开关、根锁及其他动画设置；保存前后回读核对骨轨与元数据，再删除临时资产。Root 位移与旧目标不同时会报告差值，因此根运动设置保持原样不等于保留旧 Root 轨迹。每次调用最多 32 条；批次失败时报告已保存数量，调用方应从下一条继续。
 
-`retarget_sequences(..., overwrite=True, preserve_target_metadata=True)` 是正式库原位重定向模式，仅接受项目内来源，每批最多 32 条。它临时烘焙并将包括 Root 的全部骨轨写入既有目标资产，保留原路径、曲线、通知、同步标记、根运动开关、根锁及其他动画设置；保存前后核对骨轨与元数据，随后删除临时资产。Root 轨迹随新重定向结果更新并报告相对旧轨的差值。批次失败时报告已保存数量，调用方从下一条继续。
+`set_retarget_pose_bone_rotations(asset_path, skeleton_side, rotations_json)` 修改自有 IK Retargeter 当前源或目标姿势中明确列出的骨骼。`skeleton_side` 为 `source` 或 `target`，`rotations_json` 是骨名到 `[x,y,z,w]` 单位四元数的 JSON 对象，提供绝对旋转偏移。工具校验预览网格骨名、保存资产并回读姿势。修改后用 `inspect_retargeter` 和 `inspect_animation_poses` 分别检查姿势和烘焙结果；不要把逐帧动画补偿当作重定向姿势。
+
+`external.retarget.batch_retarget` 的写入范围是 `target_path`。从外部工程加载源动画时，烘焙结果可能保留源动画通知内的外部 PoseSearch 资产引用。烘焙后检查目标通知及包引用；仅在明确的审核样例不参与运行时检索时，才可移除该样例的源项目通知。不要清理正式动作的通知语义。

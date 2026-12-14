@@ -15,6 +15,7 @@ from MCP.mcp_jobs import JobQueue, JobConflict
 from MCP.mcp_result import McpBusinessError, McpExecutionError
 from MCP.mcp_task_gateway import TaskGateway, public_tools, UnrealBackend
 from MCP.mcp_service import make_service_server
+from MCP.mcp_events import McpEventJournal
 from types import SimpleNamespace
 
 
@@ -120,6 +121,20 @@ class JobTests(unittest.TestCase):
         self.assertEqual(value["status"], "completed")
         self.assertEqual(value["completed"], 3)
         self.assertEqual([name for name, args in self.backend.calls], ["write", "save_assets", "read"])
+
+    def test_batch_events_include_each_step_and_keep_arguments_private(self):
+        journal = McpEventJournal()
+        self.manager.event_journal = journal
+        self.manager.project_key = "a" * 16
+        identity = self.submit(self.first, operation("read", asset="secret/path"))
+        self.manager.run_once()
+        feed = journal.read(project="a" * 16)
+        self.assertEqual([row["kind"] for row in feed["events"]],
+            ["batch_start", "step_start", "step_complete", "batch_complete"])
+        self.assertEqual([row["tool"] for row in feed["events"]],
+            ["submit_batch", "test.read", "test.read", "submit_batch"])
+        self.assertTrue(all(row.get("batch") == identity for row in feed["events"]))
+        self.assertNotIn("secret/path", json.dumps(feed))
 
     def test_fifo_between_clients(self):
         one = self.submit(self.first, operation("read"))

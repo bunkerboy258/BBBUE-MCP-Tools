@@ -4,7 +4,7 @@ import math
 import unreal
 
 
-def replace_tracks(animation_path, tracks_json, source_animation_path="", match_source_timing=False):
+def replace_tracks(animation_path, tracks_json, source_animation_path="", preserve_root=False, match_source_timing=False):
     from BBBAssetWritePolicy import require_write_access
 
     animation = unreal.load_asset(animation_path)
@@ -15,13 +15,13 @@ def replace_tracks(animation_path, tracks_json, source_animation_path="", match_
         raise RuntimeError("PIE 期间禁止改写动画轨道")
     count = animation.data_model_interface.get_number_of_keys()
     requests = json.loads(tracks_json)
-    if match_source_timing and not source_animation_path:
+    if match_source_timing and (not source_animation_path or preserve_root):
         raise RuntimeError("同步源时序必须完整复制源动画")
     metadata_before = None
     if source_animation_path:
         if requests:
             raise RuntimeError("源动画与显式轨道不能同时提供")
-        requests, metadata_before = _source_track_request(animation, source_animation_path, match_source_timing)
+        requests, metadata_before = _source_track_request(animation, source_animation_path, preserve_root, match_source_timing)
         count = metadata_before["frames"]
     if metadata_before is None:
         metadata_before = _track_metadata(animation)
@@ -117,7 +117,7 @@ def _track_metadata(animation):
     }
 
 
-def _source_track_request(animation, source_animation_path, match_source_timing=False):
+def _source_track_request(animation, source_animation_path, preserve_root=False, match_source_timing=False):
     """/** @param animation 现有目标 @param source_animation_path 烘焙源 @return 校验后的完整局部轨道与目标元数据 */"""
     source = unreal.load_asset(source_animation_path)
     if not isinstance(source, unreal.AnimSequence) or source == animation:
@@ -136,6 +136,8 @@ def _source_track_request(animation, source_animation_path, match_source_timing=
         raise RuntimeError("源与目标骨骼轨道集合不一致")
     requests = {}
     for name in source_names:
+        if preserve_root and name.casefold() == "root":
+            continue
         transforms = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, name)
         if len(transforms) != before["frames"]:
             raise RuntimeError("源骨骼轨道帧数不符 " + name)

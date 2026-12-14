@@ -11,15 +11,51 @@ from BBBWeaponSequencePreview import export_animation, mesh_binding as _mesh_bin
 from BBBManualActionAuthoring import _source, _save, _digest
 
 
-def smooth_left_keys(path, data, write_paths):
+def _smoothing_digest(sequence, excluded=()):
+    """/** @param sequence	序列 @param excluded	明确允许修改的通道 @return	范围与逐通道数值切线摘要 */"""
+    rows = [str(sequence.get_display_rate()), str(sequence.get_tick_resolution()),
+            sequence.get_playback_start(), sequence.get_playback_end()]
+    getters = ('get_interpolation_mode', 'get_tangent_mode', 'get_tangent_weight_mode',
+               'get_arrive_tangent', 'get_leave_tangent', 'get_arrive_tangent_weight', 'get_leave_tangent_weight')
+    for binding in sequence.get_bindings():
+        rows.append(binding.get_id().export_text())
+        for track in binding.get_tracks():
+            rows.append(track.get_class().get_name())
+            for section in track.get_sections():
+                rows.append([section.get_start_frame() if section.has_start_frame() else None,
+                             section.get_end_frame() if section.has_end_frame() else None,
+                             str(section.get_blend_type()), section.get_is_locked()])
+                for channel in section.get_all_channels():
+                    name = str(channel.channel_name)
+                    if (section.get_path_name(), name) in excluded:
+                        continue
+                    keys = []
+                    for key in channel.get_keys():
+                        time = key.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE)
+                        keys.append([time.frame_number.value, time.sub_frame, str(key.get_value()),
+                                     [str(getattr(key, getter)()) for getter in getters if hasattr(key, getter)]])
+                    default = None
+                    if hasattr(channel, 'has_default') and channel.has_default():
+                        default = str(channel.get_default())
+                    rows.append([name, default, keys])
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest()
+
+
+def smooth_sequence_keys(path, data, write_paths):
     """/** @param path 制作源路径 @param data 当前动作制作源 @param write_paths 明确LS范围 @return 左侧原生切线平滑及轨迹对比 不改变关键姿势 */"""
     from BBBControlRigAuthoringToolset import _pose
+    from BBBKeyframeSmoothing import anchor_frames, motion_metrics, quality_failures
     if set(write_paths) != {data['sequence']} or unreal.EditorLevelLibrary.get_pie_worlds(False):
         raise RuntimeError('SMOOTH_LEFT_SCOPE_OR_PIE')
     sequence = _asset(data['sequence'], unreal.LevelSequence)
-    include_base = bool(data['smooth_left_request'].get('include_base'))
+    request = data['smooth_keys_request']
+    controls = set(request.get('control_names', []))
+    bones = request.get('validation_bones', [])
+    include_base = bool(request.get('include_base'))
+    if request.get('apply') and (not controls or not bones):
+        raise RuntimeError('SMOOTH_EXPLICIT_CONTROLS_AND_BONES_REQUIRED')
     def layer(target):
-        sections = [s for b in target.get_bindings() for t in b.get_tracks()
+        sections = [s for t in _mesh_binding(target, _asset(data['mesh'], unreal.SkeletalMesh)).get_tracks()
                     if isinstance(t, unreal.MovieSceneControlRigParameterTrack) for s in t.get_sections()
                     if s.get_blend_type().blend_type == unreal.MovieSceneBlendType.ADDITIVE]
         if len(sections) != 1:
@@ -28,12 +64,11 @@ def smooth_left_keys(path, data, write_paths):
     def selected(channel):
         name = str(channel.channel_name)
         control = name.split('.')[0]
-        return (control in ('hand_l_ik_ctrl','elbow_l_pv_ctrl','clavicle_l_ctrl') or
-                control.startswith('fk_') and control.endswith('_l')) and ('.Location.' in name or '.Rotation.' in name)
+        return (not controls or control in controls) and ('.Location.' in name or '.Rotation.' in name)
     def editable_sections(target):
         if not include_base:
             return [layer(target)]
-        return [s for b in target.get_bindings() for t in b.get_tracks()
+        return [s for t in _mesh_binding(target, _asset(data['mesh'], unreal.SkeletalMesh)).get_tracks()
                 if isinstance(t, unreal.MovieSceneControlRigParameterTrack) for s in t.get_sections()]
     def snapshot(target):
         values = {}
@@ -51,7 +86,6 @@ def smooth_left_keys(path, data, write_paths):
             summary.append({'channel': str(channel.channel_name), 'keys': len(keys),
                             'modes': sorted({str(k.get_interpolation_mode()) for k in keys}),
                             'tangents': sorted({str(k.get_tangent_mode()) for k in keys})})
-    request = data['smooth_left_request']
     if not request.get('apply'):
         jumps = []
         for binding in sequence.get_bindings():
@@ -61,18 +95,39 @@ def smooth_left_keys(path, data, write_paths):
                 for section in track.get_sections():
                     for channel in section.get_all_channels():
                         name = str(channel.channel_name)
-                        if '.Rotation.' not in name or not name.split('.')[0].endswith(('_l', '_ctrl')):
+                        if '.Rotation.' not in name or not selected(channel):
                             continue
                         keys = channel.get_keys()
                         for a,b in zip(keys,keys[1:]):
                             if abs(float(b.get_value())-float(a.get_value())) > 180:
                                 jumps.append({'channel': name, 'frame': b.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE).frame_number.value,
                                               'from': float(a.get_value()), 'to': float(b.get_value())})
-        data.pop('smooth_left_request')
-        _save(path, data)
-        return {'channels': summary, 'anchors': snapshot(sequence), 'rotation_jumps': jumps, 'modified': False}
+        return {'channels': summary, 'anchors': snapshot(sequence), 'rotation_jumps': jumps,
+                'modified': False, 'sequence': data['sequence'], 'display_rate': str(sequence.get_display_rate())}
     source = _asset(data['finger_animation'], unreal.AnimSequence)
     mesh = _asset(data['mesh'], unreal.SkeletalMesh)
+    available = {str(channel.channel_name).split('.')[0] for channel in section.get_all_channels()}
+    if controls - available:
+        raise RuntimeError('SMOOTH_UNKNOWN_CONTROLS: ' + str(sorted(controls - available)))
+    signature = _smoothing_digest(sequence)
+    parameters = {key: value for key, value in request.items() if key != 'apply'}
+    previous = data.get('key_smoothing', {})
+    if previous.get('version') == 2 and previous.get('signature') == signature and previous.get('parameters') == parameters:
+        data.pop('smooth_keys_request')
+        _save(path, data)
+        return {'unchanged': True, 'sequence': data['sequence'], 'previous': previous}
+    rate = sequence.get_display_rate()
+    display_fps = rate.numerator / rate.denominator
+    anchor_values = anchor_frames([[key.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE).frame_number.value +
+                                  key.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE).sub_frame
+                                  for key in channel.get_keys()] for channel in section.get_all_channels() if selected(channel)],
+                                  request.get('protected_frames', []))
+    if len(anchor_values) < 2:
+        raise RuntimeError('SMOOTH_AT_LEAST_TWO_AUTHORED_ANCHORS')
+    if anchor_values[0] < sequence.get_playback_start() or anchor_values[-1] >= sequence.get_playback_end():
+        raise RuntimeError('SMOOTH_ANCHORS_OUTSIDE_PLAYBACK')
+    anchors = [unreal.FrameTime(frame_number=unreal.FrameNumber(value=math.floor(value)),
+                                sub_frame=value-math.floor(value)) for value in anchor_values]
     plans = {}
     if request.get('consolidate'):
         include_base = True
@@ -82,8 +137,6 @@ def smooth_left_keys(path, data, write_paths):
             raise RuntimeError('SMOOTH_LEFT_SINGLE_BASE')
         base_channels = {str(c.channel_name): c for c in bases[0].get_all_channels()}
         canonical = {name.casefold(): name for name in base_channels}
-        anchors = [k.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE) for k in edits['hand_l_ik_ctrl.Location.X'].get_keys()]
-        rate = sequence.get_display_rate()
         def evaluate(channel, time):
             if not channel.get_keys():
                 return float(channel.get_default()) if channel.has_default() else 0.0
@@ -97,8 +150,7 @@ def smooth_left_keys(path, data, write_paths):
             bounds.set_start_seconds(seconds)
             bounds.set_end_seconds(seconds + rate.denominator/rate.numerator)
             return float(channel.evaluate_keys(bounds, sequence.get_tick_resolution())[0])
-        for control in ('hand_l_ik_ctrl','elbow_l_pv_ctrl','clavicle_l_ctrl',
-                        'source_clavicle_l','source_upperarm_l','source_lowerarm_l','source_hand_l'):
+        for control in sorted(controls):
             for kind in ('Location','Rotation'):
                 for axis in ('X','Y','Z'):
                     name = control+'.'+kind+'.'+axis
@@ -110,7 +162,6 @@ def smooth_left_keys(path, data, write_paths):
                     plans[name] = (fixed, totals)
     def write(target):
         for edit in editable_sections(target):
-            edit.set_is_locked(False)
             for channel in edit.get_all_channels():
                 if selected(channel):
                     rows = [(key.get_time(unreal.MovieSceneTimeUnit.DISPLAY_RATE), key.get_value()) for key in channel.get_keys()]
@@ -145,18 +196,44 @@ def smooth_left_keys(path, data, write_paths):
     def metrics(animation):
         result = {}
         count = animation.data_model_interface.get_number_of_keys()
-        for bone in ('hand_l','lowerarm_l'):
-            points = [unreal.AnimPoseExtensions.get_bone_pose(_pose(animation, mesh, i/120.0), bone,
-                      unreal.AnimPoseSpaces.WORLD).translation for i in range(count)]
-            steps = [points[i]-points[i-1] for i in range(1,len(points))]
-            accelerations = [(steps[i]-steps[i-1]).length()*14400 for i in range(1,len(steps))]
-            result[bone] = {'peak_speed_cm_s': max(v.length()*120 for v in steps),
-                            'peak_acceleration_cm_s2': max(accelerations),
-                            'peak_acceleration_display_frame': (accelerations.index(max(accelerations))+1)/4.0,
-                            'rms_acceleration_cm_s2': math.sqrt(sum(v*v for v in accelerations)/len(accelerations))}
+        sample_rate = animation.data_model_interface.get_frame_rate()
+        fps = sample_rate.numerator / sample_rate.denominator
+        for bone in bones:
+            poses = [unreal.AnimPoseExtensions.get_bone_pose(_pose(animation, mesh, i / fps), bone,
+                     unreal.AnimPoseSpaces.WORLD) for i in range(count)]
+            result[bone] = motion_metrics([pose.translation.to_tuple() for pose in poses],
+                                         [pose.rotation.to_tuple() for pose in poses], fps, display_fps)
         return result
+    def key_pose_errors(first, second):
+        maximum_position = 0.0
+        maximum_rotation = 0.0
+        for frame in anchor_values:
+            time = frame / display_fps
+            if time > min(first.get_play_length(), second.get_play_length()) + 0.00001:
+                raise RuntimeError('SMOOTH_EXPORT_MISSES_ANCHOR')
+            left = _pose(first, mesh, time)
+            right = _pose(second, mesh, time)
+            for bone in bones:
+                a = unreal.AnimPoseExtensions.get_bone_pose(left, bone, unreal.AnimPoseSpaces.WORLD)
+                b = unreal.AnimPoseExtensions.get_bone_pose(right, bone, unreal.AnimPoseSpaces.WORLD)
+                position = (a.translation - b.translation).length()
+                dot = abs(sum(x * y for x, y in zip(a.rotation.to_tuple(), b.rotation.to_tuple())))
+                angle = math.degrees(2 * math.acos(min(1.0, dot)))
+                maximum_position = max(maximum_position, position)
+                maximum_rotation = max(maximum_rotation, angle)
+        return {'position_cm': maximum_position, 'rotation_deg': maximum_rotation}
+    def protected_digest(target):
+        excluded = set()
+        for edit in editable_sections(target):
+            for channel in edit.get_all_channels():
+                if selected(channel):
+                    excluded.add((edit.get_path_name(), str(channel.channel_name)))
+        return _smoothing_digest(target, excluded)
     scope = unreal.new_object(unreal.LevelSequence, name='BBBLeftSmartAuto_' + uuid.uuid4().hex)
     try:
+        bone_names = {str(name) for name in source.data_model_interface.get_bone_track_names()}
+        if set(bones) - bone_names:
+            raise RuntimeError('SMOOTH_UNKNOWN_VALIDATION_BONES')
         before = _export(sequence, source, mesh, scope, 'Before')
         candidate = _copy_sequence(sequence, scope, 'Candidate')
         _export(candidate, source, mesh, scope, 'Initialize', False)
@@ -165,20 +242,32 @@ def smooth_left_keys(path, data, write_paths):
         original = snapshot(sequence)
         if not verify(candidate, original):
             raise RuntimeError('SMOOTH_LEFT_KEY_POSES_CHANGED')
+        errors = key_pose_errors(before, after)
+        if errors['position_cm'] > 0.05 or errors['rotation_deg'] > 0.25:
+            raise RuntimeError('SMOOTH_EXPORTED_ANCHOR_CHANGED: ' + json.dumps(errors))
         before_metrics, after_metrics = metrics(before), metrics(after)
-        preserved = _channel_digest(sequence, editable_sections(sequence))
+        failures = quality_failures(before_metrics, after_metrics)
+        if failures:
+            return {'modified': False, 'status': 'rejected_quality', 'failures': failures,
+                    'before': before_metrics, 'after': after_metrics, 'anchor_pose_errors': errors}
+        preserved = protected_digest(sequence)
+        if protected_digest(candidate) != preserved:
+            raise RuntimeError('SMOOTH_CANDIDATE_UNRELATED_CHANNEL_CHANGED')
         require_asset_write([sequence])
         write(sequence)
-        if not verify(sequence, original) or _channel_digest(sequence, editable_sections(sequence)) != preserved:
+        if not verify(sequence, original) or protected_digest(sequence) != preserved:
             raise RuntimeError('SMOOTH_LEFT_UNRELATED_KEYS_CHANGED')
         if not unreal.EditorAssetLibrary.save_loaded_asset(sequence, False):
             raise RuntimeError('SMOOTH_LEFT_SAVE')
-        data.pop('smooth_left_request')
-        result = {'interpolation': 'UE_SMART_AUTO', 'key_times_and_values_preserved': not bool(plans),
+        data.pop('smooth_keys_request')
+        result = {'version': 2, 'parameters': parameters, 'signature': _smoothing_digest(sequence),
+                  'anchor_frames': anchor_values, 'anchor_pose_errors': errors,
+                  'validation': '120fps_export_sampled_poses', 'interpolation': 'UE_SMART_AUTO', 'key_times_and_values_preserved': not bool(plans),
                   'keyed_control_poses_preserved': True, 'consolidated_left_controls': sorted(plans),
                   'keyed_poses_and_attachments_preserved': True, 'include_base': include_base, 'channels': summary,
                   'before': before_metrics, 'after': after_metrics}
-        data['left_smoothing'] = result
+        data.pop('left_smoothing', None)
+        data['key_smoothing'] = result
         data['runtime_applied'] = False
         _save(path, data)
         return result
@@ -230,7 +319,6 @@ def sync_weapon_attachment(path, data, write_paths):
     _save(path, data)
     return {'spawn_offset': _read_transform(new), 'relative_motion_preserved': True,
             'transform_key_times_preserved': True, 'other_tracks_preserved': True, 'keys_per_channel': len(keys[0])}
-
 
 
 def inspect_editor_grip(path, data, write_paths):
@@ -308,6 +396,7 @@ def inspect_editor_grip(path, data, write_paths):
             'rigs': rigs, 'root_tracks': tracks, 'live_finger_check': finger_check}
 
 
+
 def _finger_channel_digest(sequence):
     """/** @param sequence	动作制作序列 @return	全部手指通道摘要 用于禁止位置对齐改写指骨 */"""
     rows = []
@@ -323,7 +412,6 @@ def _finger_channel_digest(sequence):
                     default = str(channel.get_default()) if channel.has_default() else None
                     rows.append([str(channel.channel_name), default, keys])
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
-
 
 
 def match_grip_endpoints(path, data, write_paths):
@@ -513,7 +601,6 @@ def inspect_timeline_window(sequence):
         toolset = unreal.get_default_object(slate)
         ranges['windows'] = toolset.call_method('Snapshot', ('', 0, False))
     return ranges
-
 
 
 def repair_timeline_range(sequence, reopen=True):

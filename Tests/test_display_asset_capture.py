@@ -59,7 +59,8 @@ class DisplayAssetCaptureTests(unittest.TestCase):
         """/** @return 预览不保存源资产或关卡 */"""
         text = ast.unparse(self.tree)
         self.assertIn("spawn_transient_pie_actor", text)
-        self.assertIn("set_desired_age", text)
+        self.assertIn("TICK_DELTA_TIME", text)
+        self.assertNotIn("set_desired_age", text)
         self.assertIn("unregister_slate_post_tick_callback", text)
         self.assertIn("preview.destroy_actor()", text)
         self.assertIn("finally:", text)

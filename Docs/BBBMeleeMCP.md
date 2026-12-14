@@ -20,7 +20,7 @@
 
 ## 独立进程制作
 
-命令行使用官方 `UnrealEditor-Cmd.exe -run=pythonscript -script=.../Scripts/BBBMeleeToolset.py -NullRHI -unattended`。必须附加 `-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]:bAutoStartServer=False` 避免开启第二个 MCP 宿主。
+命令行使用官方 `UnrealEditor-Cmd.exe -run=pythonscript -script=.../Scripts/BBBMeleeToolset.py -NullRHI -unattended`。必须附加 `-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False` 避免开启第二个 MCP 宿主。
 
 环境变量 `BBB_MELEE_REQUEST` 指向本项目 `Saved/temp/本任务/` 下的 JSON 请求 包含 `mesh` `attack` `equipment` 三组公开创建工具参数。`operation` 为 `create` 时不会登记目录。原生转换及内存动画复制保留正式 `/Game/_Project` 包名 新资产由 `SaveStagedEquipmentAsset` 保存到本任务 `Content` 暂存目录 不写入正式内容目录 不自动添加源控。原始动画轨道保存前进行 SHA256 核对。
 

@@ -1,16 +1,10 @@
 2026-10-30: 骨轨替换按 UE FName 语义忽略骨名大小写；蒙皮参考检查接受 SCAR-H 等合法连字符路径。已在 12 把调试枪械的 47 个动画上完成参考根轨道归一化回读，非根轨道及动画元数据保持不变。
 
-# 2026-10-30 只读对象属性路径
-
-`editor.inspect_asset_properties` 使用明确 UObject 路径解析对象，支持资产、蓝图内部动画节点及有效 PIE 实例；仍仅回读指定属性，受保护或不存在的字段返回 propertyErrors，不改变对象。可用于同时核对主动画实例的 SourceLocomotionDatabaseChooser、MMSelectedDatabases 与实际链接层配置，避免仅从类默认值推断运行事实。
-
 # BBB 通用编辑器 MCP
 
 ## 骨架与网格预览附件
 
 `editor.configure_preview_attachments(asset_path, remove_paths, dry_run=true)` 检查 Skeleton 或 SkeletalMesh 自身的预览附件容器 返回每项真实对象路径和挂接骨骼或插槽。`remove_paths=[]` 仅检查。移除时必须传入明确的附件包路径或对象路径 单次最多 32 项 不接受通配符。正式执行前检查写入权限和未保存改动 仅移除匹配项 保存目标资产并重新读取附件清单。此入口不删除附件资源 不改变正式网格或动画轨道。共享骨架上的移除影响使用该骨架的所有动画预览 应在保存后关闭并重新打开对应动画编辑器以清除已生成的预览组件。
-
-PIE 函数参数 `{"$rotator": [Pitch, Yaw, Roll]}` 按俯仰 偏航 滚转的命名轴构造引擎 Rotator 不依赖结构体的位置参数次序.例如 `[-15, 0, 0]` 只向下俯视 不产生滚转.
 
 PIE 函数参数 `{"$rotator": [Pitch, Yaw, Roll]}` 按俯仰 偏航 滚转的命名轴构造引擎 Rotator 不依赖结构体的位置参数次序.例如 `[-15, 0, 0]` 只向下俯视 不产生滚转.
 
@@ -106,6 +100,26 @@ PIE 混音导出完成检查同时核对 WAV 文件头与有效采样 导出完�
 `open_projectile_preview()` 打开项目的非 PIE 子弹表现窗口 `inspect_projectile_preview()` 回读窗口 预览世界 正式配置及 Niagara 数据通道状态。预览不修改关卡或结算伤害。
 
 ## inspect_niagara_graphs 与 set_niagara_pin_default
+
+`inspect_niagara_parameters(system_path)` 只读公开参数 快速迭代参数及活动脚本图表 排除历史发射器版本。
+
+`configure_asset_properties(asset_path, properties)` 使用编辑器属性接口配置自有资产 支持明确类型的枚举与嵌套结构 保存并回读。不接受世界 演员或组件 不接受引擎和第三方只读资产。
+
+`configure_niagara_burst_layer(system_path, layer)` 在明确自有系统上建立或替换同名的一次性 CPU 精灵爆发层。显式提供名称 材质 数量 寿命 速度 阻尼 重力 扩张率 尺寸 颜色和对齐开关 保留其它层。用于流体爆炸的闪光 火星与碎屑 不参与玩法伤害。
+
+`capture_niagara_asset` 在真实 PIE 帧中推进到请求年龄后捕获 支持 GPU 流体。不再用单帧 DesiredAge 跳时冒充 GPU 演化。可在独立带渲染测试宿主运行。
+
+`configure_niagara_parameters(system_path, changes)` 按明确数组批量修改值参数。每项提供 `store` `name` `value`。`store` 为 `User` 或回读得到的完整脚本路径 `value` 为回读类型对应的 UE 结构文本。只允许自有 Game 系统 写入前检查源控 全部参数验证后统一编译保存并回读 不创建不存在的参数。
+
+`configure_niagara_particle_stage(system_path, emitter_name, stage)` 原位完整替换现有发射器的 `spawn` 或 `update` 粒子阶段。提供 `name` `inputs` `outputs` 和 `code`。字段显式声明 `name` 与 `type` 支持 float int bool position vec2 vec3 color quat。HLSL 参数名由字段最后一段加 In 或 Out 组成 同方向禁止重复后缀。阶段移除旧模块链 不影响发射器生成数量和其它阶段。代码必须完整维护年龄 寿命与存活状态。可选 `render` 显式重建 none sprite 或 mesh 渲染器 sprite 提供 material 与 aligned mesh 提供 material 和 mesh。编译错误禁止保存 随后必须回读及真实渲染验收。
+
+`create_particle_surface_material(material_path, kind)` 创建不存在的自有粒子表面材质 `dust` 使用粒子颜色 程序噪声软边与深度淡出 `debris` 使用受光不透明粗糙表面。拒绝覆盖现有资产。
+
+粒子阶段可选 `parameters` 明确声明 User 参数的 name type value 默认结构文本 可选 `modules` 在自定义阶段后追加原生 Niagara 模块 适用于 Collision 与 SolveForcesAndVelocity。粒子运动与真实场景碰撞交给引擎模块处理。
+
+粒子存活必须写入引擎实际消费的 `DataInstance.Alive` 允许该精确输出 其余输出限定在 Particles 命名空间。参数诊断同时返回每个发射器的 LocalSpace 与 SimTarget 以核对源粒子和网格采样空间。
+
+`record_pie_player_view(file_prefix, duration_seconds, fps, width, height)` 连续采样 PIE 玩家机位的完整场景 输出 PNG 序列及 frames.json 实际模拟时间戳。拒绝已有目录 最大十二秒 三十帧及 1280x720。用 `get_pie_view_recording_status` 等待完成 录制期间可继续提交玩法输入 但不得停止 PIE。使用独立 SceneCapture 渲染 不包含 HUD 不等同最终视口后处理 性能测量必须在录制结束后独立进行。
 
 inspect_niagara_graphs 使用 system_path 读取系统内部节点 引脚 默认值与连接
 结果开头还会列出脚本编译状态：2 为错误 3 为最新 5 为带警告的最新 6 为计算脚本带警告的最新
@@ -294,6 +308,8 @@ UE5.8 以 `DefaultKeyMappings` 为实际映射来源 工具调用引擎的 `unma
 
 阶段中断测试将定时调用与输入序列放在同一批次 请求时刻必须包含序列中开火与换弹前的游戏帧时长 完成后同时检查定时调用成功 实际手持对象变化 输入释放以及表现收尾 不将跨批次调用产生的等待解释为目标动作阶段
 
+`anchor_run_id` 为可选的输入序列运行标识 非空时定时器等待同一宿主该序列实际注入首帧后才开始计时 五个游戏秒内未开始则失败 延迟仍以游戏秒计 不包含外部请求和批次排队时间 实际中断阶段必须使用武器换弹事实和手持对象变化回读确认
+
 ## 扩展原则
 
 ### 显式点集 PCG 图
@@ -344,6 +360,11 @@ UE5.8 以 `DefaultKeyMappings` 为实际映射来源 工具调用引擎的 `unma
 
 以上写入入口拒绝 PIE 新资产须处于 Perforce 可添加映射 已有资产须提前独占签出 原生图表构建由接入项目编辑器模块的 `BBBNiagaraEditorLibrary` 提供 写入后须通过 `inspect_niagara_graphs` 核对所有脚本编译状态
 
+### 角色蓝图缩略图
+
+`capture_blueprint_thumbnail(asset_path)` 为指定 Actor 蓝图生成 512×512 内容浏览器缩略图。仅接受 `/Game/` 下的蓝图，拒绝 PIE、目标包已有未保存改动、非 Perforce 或未独占签出的资产。写入前核对源控状态，只保存目标蓝图包，不自动签出、不提交 Perforce。
+
+渲染时临时解除可视网格组件的 `bHiddenInGame` 预览限制，完成或失败都会恢复每个组件的原值；该状态不会写入蓝图默认值或运行时逻辑。缩略图直接缓存到目标包并回读像素有效性，空白画面不会覆盖现有缩略图。目标包以外的脏包只报告并保持原样。需要可渲染 RHI 的现有编辑器宿主，不支持 `-NullRHI`。
 # 角色输入与自动化验证
 
 `inspect_pie_characters` 同时只读检查当前宿主所有 PIE 世界中的角色阶段、生命、装备使用许可、速度、移动胶囊、动画来源阶段、关键骨骼及物理模拟。它不从显示结果推演远端玩法。
@@ -372,9 +393,9 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 
 此入口使用 `BBBBlueprintEditorLibrary.BeginTransientPIEActor` 与 `FinishTransientPIEActor` 的编辑器专用原生桥接 不依赖未暴露到 UE Python 的 GameplayStatics 内部生成函数 创建对象带有 Transient 标记 不会进入关卡保存。
 
-`capture_niagara_asset(system_path, age_seconds, camera_offset, file_name)` 在带渲染的 PIE 世界中建立瞬态特效 以 120 Hz 推进到指定年龄并从明确方向拍摄 只写入 `Saved/temp/任务名/图像.png` 拒绝覆盖和目录链接 结束或失败均销毁预览演员 不修改源特效 不能代替实际开火时序验收。
+`capture_niagara_asset(system_path, age_seconds, camera_offset, file_name)` 在带渲染的 PIE 世界中建立瞬态特效 按真实帧推进到请求年龄并从明确方向拍摄 只写入 `Saved/temp/任务名/图像.png` 拒绝覆盖和目录链接 结束或失败均销毁预览演员 不修改源特效 不能代替实际开火时序验收。
 
-特效拍摄返回 `pending` 后需用 `get_niagara_capture_status()` 读取跨帧渲染结果 DesiredAge 固定模拟年龄 并等待四个渲染帧及捕获提交后再导出 工具活动结束前不得停止 PIE 或让出宿主。
+特效拍摄返回 `pending` 后需用 `get_niagara_capture_status()` 读取跨帧渲染结果 `simulationSeconds` 返回实际推进时长 达到请求年龄后提交捕获 下一渲染帧导出 工具活动结束前不得停止 PIE 或让出宿主。
 
 `configure_weapon_camera_recoil(blueprint_path)` 从 `BBBEquipmentAnimInstance` 的通用只读接口获取镜头贡献 不依赖 Rifle 类型 无装备时返回无贡献 每个具体装备动画实例可覆盖四个镜头参数 getter。
 
@@ -395,12 +416,13 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 
 `editor.inspect_skeletal_mesh_skinning(mesh_paths)` 只读接收一至八个不重复的 `/Game/` 骨骼网格包路径，支持官方绑定数组。完整批次先检查类型、骨架关联及目标网格未保存修改，再创建官方 `SkeletonModifier` 与 `SkinWeightModifier` 的临时数据副本；仅用 `set_skeletal_mesh` 加载副本，不调用骨架或权重编辑、提交、归一化、保存或标脏操作。
 
+`editor.inspect_mesh_lod_statistics(mesh_paths)` 接收一至八个明确的静态或骨骼网格路径. 每个资源返回材质槽与各档渲染顶点 / 区段 / 三角面. 骨骼网格直接读取原生渲染数据并核对官方子系统的顶点与区段数量. 渲染数据或接口不可用时返回空三角面与原因. 静态网格直接读取资源渲染统计. 工具拒绝目标脏包并保持资产只读. 资源档位与运行时组件实际显示档位分别核验.
+
 每项返回 `mesh`、`skeleton`、`vertexCount`、`boneCount`、`bones` 与 `weights`。`bones` 来自网格本身的实际参考骨架，包含 `name`、`parent` 及 `local.position/rotation/scale`；根骨父级为空，位置为厘米，旋转为 XYZW 四元数，变换在父骨局部空间，不使用关联 Skeleton 资产的参考姿势代替网格数据。
 
 `weights` 为字符串顶点编号到 `骨名: 权重` 的完整字典，编号属于 LOD0 MeshDescription 源顶点，不等同于渲染顶点或重新导入后的 DCC 编号。不补全、不归一化、不过滤零值或空权重。缺少任一官方 modifier 类时返回 `supported=false`、`SKELETAL_MESH_MODIFIERS_UNAVAILABLE`、`missingClasses` 与空 `meshes`，不伪造数据。
 
 读取失败、空参考骨架、无效顶点数或无法序列化的非有限源数据明确失败。该检查可在 editor/test 与 NullRHI 中运行，前提是插件已加载且资产具有 LOD0 MeshDescription；它用于参考骨架和蒙皮归因，不代表动态姿势或肉眼变形验收。
-
 # 嵌套属性读取
 
 `editor.configure_data_asset` 保存明确的数据资产属性 支持 `structType` 加 `properties` 的结构描述 `enumType` 加 `value` 的枚举 `classPath` 与 `refPath` 的引用 以及 `mapValues` 映射 数组逐项转换
@@ -414,6 +436,7 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 `editor.inspect_asset_properties` 的 `property_names` 支持点分隔路径 例如 `items.definition` 和 `items.appearance.mesh` 遇到数组时逐项读取剩余路径并保留原索引 不改变资产 数组和映射以 JSON 容器返回
 
 `editor.set_pie_player_view` 需要当前 PIE 存在本地玩家 `position` 是三分量世界厘米坐标 `rotation` 是俯仰 偏航 滚转角度 `fov` 是水平视野角度 临时相机在同一世界复用并随 PIE 回收 不修改源相机 光照 画质或资产 可结合 `editor.capture_pie_player_view` 检查原场景亮部和阴影表现
+
 
 2026-10-16 曲线编辑直接遵守资产写入网关和本地文件可写权限，不再查询 Perforce 独占签出，也不生成动画或 JSON 备份。仍保留未保存修改保护、有限数值与范围校验、写入后和保存后逐键回读，以及真实 Cubic 插值和水平切线检查。无备份边界及三次曲线的 8 项专项检查通过。
 
@@ -442,6 +465,12 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 
 2026-10-24 blueprint.set_blueprint_comment_text 按明确图表 节点标识和原文替换说明正文 保留节点位置和连线 无 PIE 时执行 在可视编辑器验证保存与回读。参考图复制已通过两个实际动画蓝图的无警告编译及五项保存边界测试 项目原生模块编译成功。
 
+2026-10-24 快速反向输入诊断: 移动逐帧探针不再修改网格求值策略或控制台日志开关 暂停时跳过重复游戏时间 记录方向计时及 Locomotion 同步标记。blueprint.guard_normalized_vector_output 为已有 Normal 输入设置可选 input_tolerance 并在退化时选择明确候选 默认 0.05 保留原有消费者 默认预检 拒绝 PIE 过期快照及重复保护 五项专项边界测试通过。
+
+2026-10-25 分阶段姿势观察: `blueprint.configure_transient_pose_watches` 在非 PIE 状态为明确动画节点 GUID 建立最多 16 个临时 UE Pose Watch 不插入运行节点 不写入蓝图 PoseWatches 数组。只读移动探针记录六阶段等自选节点的组件空间腿部位置 按完整父链从局部变换计算 缺失父链返回 `INCOMPLETE_BONE_HIERARCHY` 并独立读取最终网格组件空间坐标供同帧核验。调用 `enabled=false` 移除自身观察并恢复原调试对象。编辑器模块编译及五项探针边界测试通过 分阶段运行采样仍待人工 PIE 核验。
+
+同日运行核验补充: 最终观察与实际网格组件空间位置最大误差约 1.86e-13 cm。观察支持父动画蓝图的派生实例 并由移动探针分别读取关联实例。当前增加脊柱 锁骨和上臂的组件空间位置与四元数 供上下身同帧比较。非活跃状态的观察可能保留最后姿势 必须结合活跃状态和播放器解释 不把历史观察当作当帧活跃输出。
+
 2026-10-25 动画库导入采样率: `editor.import_animation_library_batch` 的每条请求支持 `sample_rate` 整数 1 至 240 默认 30。导入器使用明确自定义采样率并在回执中返回 `sampleRate` 供核验。源 FBX 存在 30 fps 半帧结束时间时可使用 60 fps 保留完整时长 不依靠裁剪或时间拉伸。无效采样率在访问或修改资产前拒绝。六项动画库导入与边界测试通过。
 
 2026-10-26 外部参考隔离: `copy_animation_float_curves` 的 `source_content_directory` 和运动匹配参考接口使用项目原生的独立参考包空间。来源依赖随包实例化映射加载 正式目标保留原路径。读取前后核对正式项目挂载及已有资源登记 参考读取结束仅回收自身命名空间。
@@ -451,13 +480,17 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 - 此入口同时返回 `keys` 与 `bone_track_names`；`bone_names=["*"]` 显式读取全部骨轨与完整关键帧，并返回完整原始骨轨摘要 `raw_bone_digest`。现有项目自动保存 `.uasset` 的绝对路径及本任务带 SHA256 清单的暂存参考包通过隔离参考挂载只读检查，无法加载的外部来源逐项返回错误，不作为有效候选。任务阶段的参考硬链接留在所属 `Saved/temp`，完成后由调用方清理。
 
 原始骨轨为空时附带三个时间点的 `compressed_probe`，区分是否仍存在压缩姿态候选。该诊断不改资产，也不把非参考姿态自动视为可用恢复来源。
+# 2026-10-30 只读对象属性路径
+
+`editor.inspect_asset_properties` 使用明确 UObject 路径解析对象，支持资产、蓝图内部动画节点及有效 PIE 实例；仍仅回读指定属性，受保护或不存在的字段返回 propertyErrors，不改变对象。可用于同时核对主动画实例的 SourceLocomotionDatabaseChooser、MMSelectedDatabases 与实际链接层配置，避免仅从类默认值推断运行事实。
 
 ## 骨骼网格生产密度读取
 
 `editor.export_skeletal_mesh_fbx` 的 `include_lods=true` 通过官方 FBX 导出器输出全部真实档位 默认保持零档导出。`editor.inspect_mesh_lod_statistics` 接受官方桥接产生的 `unreal.Array` 并统一转换后验证路径。Connor 的三档实际读取及完整 FBX 导出已执行 未修改源资产 未运行自动化测试。
 
-`editor.export_skeletal_mesh_source(mesh_path, export_name, task_name)` 读取零档原始位置 法线 UV 蒙皮 骨架和材质槽 并导出只读骨架载体。用于官方 FBX 未输出几何的资产 不改动原网格 不创建中间项目资产。输出位于指定任务目录 重名拒绝覆盖。
 
+
+`editor.export_skeletal_mesh_source(mesh_path, export_name, task_name)` 读取零档原始位置 法线 UV 蒙皮 骨架和材质槽 并导出只读骨架载体。用于官方 FBX 未输出几何的资产 不改动原网格 不创建中间项目资产。输出位于指定任务目录 重名拒绝覆盖。
 ## 迁移空原包清理契约
 
 `CleanupEmptyAssetPackages` 接收 `BBBAssetMoveCleanupEntry` 数组 每项包含 `source_package_path` `destination_package_path` 与 `source_file_sha256`。清理只接受 `/Game` 原包与 `_Project` 或 `_ThirdParty` 下已保存的真实目标。已加载原包必须完全没有子对象 未加载原包必须没有注册资产且由调用方提供原批次空包证据。目标必须非重定向器且无未保存改动 原文件 SHA256 必须与移动前记录一致 整组不得有组外引用。重复映射或源目标集合相交均拒绝。
@@ -472,6 +505,10 @@ PIE 反射调用中的 Guid 返回值按标准字符串序列化 位置参数可
 ## 官方 PCG 构图范围
 
 PCGToolset 的 graph node fromNode toNode 与 pCGVolume 用于确定实际编辑目标 CreateGraph 使用 path 与 name 拼接目标包 SpawnGraphInstance 使用当前编辑器世界范围。subGraphForNode 是只读引用 不把官方插件资源登记为写入目标。生成通过 ExecuteGraphInstance 显式执行 完成后保存地图并回读实际生成实例 保持全局自动刷新关闭。
+
+## 网格选框
+
+自有静态网格可以用 `rigid.scale_static_mesh_region_height` 预览或调整选框内基准以上的顶点高度。每个选框按最小 XYZ、最大 XYZ 传递，`apply=false` 只回读命中数量，`apply=true` 重建并保存目标网格。
 
 ## 声音提示图表
 

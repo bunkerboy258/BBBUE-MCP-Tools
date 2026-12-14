@@ -32,11 +32,9 @@ class BBBLocomotionSyncRuntimeProbe:
         self.feet_writer = None
         self.start_time = time.time()
         self.frame_index = 0
-        self.log_enabled_worlds = set()
+        self.previous_world_times = {}
         self.last_states = {}
         self.previous_pose_samples = {}
-        self.prepared_mesh_paths = set()
-        self.original_mesh_tick_options = {}
 
     def start(self):
         self.stop()
@@ -90,24 +88,13 @@ class BBBLocomotionSyncRuntimeProbe:
 
         self.callback_handle = unreal.register_slate_post_tick_callback(self.tick)
         from BBBMcpCapabilities import register_activity
-        register_activity("locomotion:probe", lambda: self.callback_handle is not None, wait=False)
+        register_activity("locomotion:probe", lambda: self.callback_handle is not None, blocking=False, wait=False)
         unreal.log_warning("[BBB Runtime Locomotion Probe] 已启动，请进入 PIE 复现踏步")
         unreal.log_warning(f"[BBB Runtime Locomotion Probe] 全链路报告：{OUTPUT_PATH}")
         unreal.log_warning(f"[BBB Runtime Locomotion Probe] 脚部轨迹：{FEET_OUTPUT_PATH}")
         unreal.log_warning("[BBB Runtime Locomotion Probe] 不会修改或保存任何动画资产")
 
     def stop(self):
-        self.disable_runtime_logs()
-
-        for mesh, tick_option in self.original_mesh_tick_options.values():
-            try:
-                mesh.set_editor_property("visibility_based_anim_tick_option", tick_option)
-            except Exception:
-                unreal.log_warning("[BBB Runtime Locomotion Probe] PIE 网格已销毁 无需恢复求值策略")
-
-        self.original_mesh_tick_options.clear()
-        self.prepared_mesh_paths.clear()
-
         if self.callback_handle is not None:
             try:
                 unreal.unregister_slate_post_tick_callback(self.callback_handle)
@@ -128,31 +115,6 @@ class BBBLocomotionSyncRuntimeProbe:
         self.feet_writer = None
         unreal.log_warning("[BBB Runtime Locomotion Probe] 已停止")
 
-    def disable_runtime_logs(self):
-        worlds = self.get_pie_worlds()
-
-        if not worlds:
-            try:
-                subsystem = unreal.get_editor_subsystem(
-                    unreal.UnrealEditorSubsystem,
-                )
-                editor_world = subsystem.get_editor_world()
-                if editor_world is not None:
-                    worlds.append(editor_world)
-            except Exception:
-                pass
-
-        if not worlds:
-            return
-
-        unreal.SystemLibrary.execute_console_command(
-            worlds[0],
-            "bbb.Animation.LocomotionProbe 0",
-        )
-        unreal.SystemLibrary.execute_console_command(
-            worlds[0],
-            "Log LogAnimMarkerSync Warning",
-        )
 
     def write_record(self, record):
         if self.output_file is None:
@@ -185,25 +147,6 @@ class BBBLocomotionSyncRuntimeProbe:
 
         return worlds
 
-    def enable_runtime_logs(self, world):
-        world_path = world.get_path_name()
-        if world_path in self.log_enabled_worlds:
-            return
-
-        unreal.SystemLibrary.execute_console_command(
-            world,
-            "bbb.Animation.LocomotionProbe 1",
-        )
-        unreal.SystemLibrary.execute_console_command(
-            world,
-            "Log LogAnimMarkerSync Log",
-        )
-        self.log_enabled_worlds.add(world_path)
-        self.write_record({
-            "event": "runtime_logs_enabled",
-            "world": world_path,
-        })
-        unreal.log_warning("[BBB Runtime Locomotion Probe] 已启用原生逐帧探针")
 
     def find_local_anim_instances(self, world):
         results = []
@@ -245,6 +188,10 @@ class BBBLocomotionSyncRuntimeProbe:
 
     def read_blueprint_state(self, anim_instance):
         return {
+            "pivot_direction_2d": self.vector_to_dict(self.read_property(anim_instance, "PivotDirection2D")),
+            "cardinal_direction_from_acceleration": str(self.read_property(anim_instance, "CardinalDirectionFromAcceleration")),
+            "last_pivot_time": self.to_float(self.read_property(anim_instance, "LastPivotTime")),
+            "has_movement_input": self.read_property(anim_instance, "HasMovementInput"),
             "world_velocity": self.vector_to_dict(
                 self.read_property(anim_instance, "worldVelocity"),
             ),
@@ -261,10 +208,10 @@ class BBBLocomotionSyncRuntimeProbe:
                 anim_instance,
                 "localVelocityDirectionAngle",
             )),
-            "has_velocity": self.read_property(anim_instance, "hasVelocity_0"),
+            "has_velocity": self.read_property(anim_instance, "HasVelocity"),
             "has_acceleration": self.read_property(
                 anim_instance,
-                "hasAcceleration_0",
+                "HasAcceleration",
             ),
             "use_foot_placement": self.read_property(
                 anim_instance,
@@ -319,17 +266,6 @@ class BBBLocomotionSyncRuntimeProbe:
         movement,
     ):
         mesh_path = mesh.get_path_name()
-
-        if mesh_path not in self.prepared_mesh_paths:
-            self.original_mesh_tick_options[mesh_path] = (
-                mesh,
-                mesh.get_editor_property("visibility_based_anim_tick_option"),
-            )
-            mesh.set_editor_property(
-                "visibility_based_anim_tick_option",
-                unreal.VisibilityBasedAnimTickOption.ALWAYS_TICK_POSE_AND_REFRESH_BONES,
-            )
-            self.prepared_mesh_paths.add(mesh_path)
 
         world_time = float(unreal.SystemLibrary.get_game_time_in_seconds(world))
         actor_location = actor.get_actor_location()
@@ -430,6 +366,22 @@ class BBBLocomotionSyncRuntimeProbe:
             "actual_displacement_speed": actual_displacement_speed,
         }
 
+    def read_layer_state(self, layer):
+        instance = unreal.load_object(None, layer['path'])
+        values = {'path': layer['path']}
+        values['pose_stages'] = json.loads(
+            unreal.BBBBlueprintEditorLibrary.read_transient_pose_watches(instance),
+        )
+        for name in ('PivotStartingAcceleration', 'TimeAtPivotStop', 'DistanceToTarget', 'StrideWarpingStartAlpha', 'StrideWarpingPivotAlpha', 'StrideWarpingCycleAlpha', 'LocomotionDistanceTraveled'):
+            value = self.read_property(instance, name)
+            if hasattr(value, 'x') and hasattr(value, 'y') and hasattr(value, 'z'):
+                values[name] = self.vector_to_dict(value)
+                continue
+            values[name] = self.to_float(value)
+        position = instance.get_sync_group_position('Locomotion')
+        values['markerSync'] = {name: str(self.read_property(position, name)) for name in ('previous_marker_name', 'next_marker_name', 'position_between_markers')}
+        return values
+
     def sample_anim_instance(self, world, actor, mesh, anim_instance):
         anim_path = anim_instance.get_path_name()
         runtime = json.loads(
@@ -475,6 +427,14 @@ class BBBLocomotionSyncRuntimeProbe:
                 pose["actual_displacement_speed"],
             ),
             "native_runtime": runtime,
+            "pose_stages": json.loads(unreal.BBBBlueprintEditorLibrary.read_transient_pose_watches(anim_instance)),
+            "final_component_bones": {
+                name: self.vector_to_dict(mesh.get_socket_transform(
+                    name, unreal.RelativeTransformSpace.RTS_COMPONENT,
+                ).translation)
+                for name in ("pelvis", "foot_l", "foot_r")
+            },
+            "linked_blueprint_state": [self.read_layer_state(layer) for layer in runtime.get("linkedLayers", [])],
             "presentation": BBBPresentationProbe.snapshot(mesh, anim_instance, runtime),
             "camera": {
                 "location": self.vector_to_dict(
@@ -501,8 +461,11 @@ class BBBLocomotionSyncRuntimeProbe:
 
         try:
             for world in self.get_pie_worlds():
-                self.enable_runtime_logs(world)
-
+                world_path = world.get_path_name()
+                world_time = float(unreal.SystemLibrary.get_game_time_in_seconds(world))
+                if self.previous_world_times.get(world_path) == world_time:
+                    continue
+                self.previous_world_times[world_path] = world_time
                 for actor, mesh, anim_instance in self.find_local_anim_instances(world):
                     self.sample_anim_instance(
                         world,

@@ -746,11 +746,11 @@ def prepare(recipe_path, write_paths):
         data['character_preview'] = result
         _save(path, data)
         return result
-    if data.get('smooth_left_request'):
+    if data.get('smooth_keys_request'):
         import importlib
         import BBBManualActionNative
         importlib.reload(BBBManualActionNative)
-        return BBBManualActionNative.smooth_left_keys(path, data, write_paths)
+        return BBBManualActionNative.smooth_sequence_keys(path, data, write_paths)
     if data.get('sync_weapon_attachment_request'):
         import importlib
         import BBBManualActionNative

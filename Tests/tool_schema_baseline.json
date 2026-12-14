@@ -46,6 +46,33 @@
         ]
       }
     },
+    "check_asset_write": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "object_paths"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "inspect_saved_test_inputs": {
       "inputSchema": {
         "type": "object",
@@ -95,33 +122,6 @@
           "server_port",
           "players",
           "net_mode"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "check_asset_write": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "object_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "object_paths"
         ]
       },
       "outputSchema": {
@@ -539,6 +539,45 @@
         ]
       }
     },
+    "configure_continuous_bone_rotation": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_path": {
+            "type": "string",
+            "description": "独占持有的三节点武器蒙太奇输出图 *"
+          },
+          "bone_name": {
+            "type": "string",
+            "description": "目标骨骼名称 *"
+          },
+          "snapshot_properties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "驱动标记 加速秒数 减速秒数 度每秒四个快照属性 *"
+          }
+        },
+        "required": [
+          "blueprint_path",
+          "bone_name",
+          "snapshot_properties"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "严格编译并保存的蓝图结果 失败不保存 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "configure_weapon_handling_graphs": {
       "inputSchema": {
         "type": "object",
@@ -694,6 +733,69 @@
           "animation_paths",
           "mesh_paths",
           "file_name"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "get_pie_character_motion_capture_status": {
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "start_pie_character_motion_capture": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "file_prefix": {
+            "type": "string"
+          },
+          "sample_interval_frames": {
+            "type": "integer",
+            "default": 3
+          },
+          "sample_count": {
+            "type": "integer",
+            "default": 120
+          },
+          "width": {
+            "type": "integer",
+            "default": 512
+          },
+          "height": {
+            "type": "integer",
+            "default": 512
+          }
+        },
+        "required": [
+          "camera_offset",
+          "file_prefix"
         ]
       },
       "outputSchema": {
@@ -2986,108 +3088,6 @@
         ]
       }
     },
-    "configure_continuous_bone_rotation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "blueprint_path": {
-            "type": "string",
-            "description": "独占持有的三节点武器蒙太奇输出图 *"
-          },
-          "bone_name": {
-            "type": "string",
-            "description": "目标骨骼名称 *"
-          },
-          "snapshot_properties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "驱动标记 加速秒数 减速秒数 度每秒四个快照属性 *"
-          }
-        },
-        "required": [
-          "blueprint_path",
-          "bone_name",
-          "snapshot_properties"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "严格编译并保存的蓝图结果 失败不保存 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "start_pie_character_motion_capture": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "camera_offset": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          },
-          "file_prefix": {
-            "type": "string"
-          },
-          "sample_interval_frames": {
-            "type": "integer",
-            "default": 3
-          },
-          "sample_count": {
-            "type": "integer",
-            "default": 120
-          },
-          "width": {
-            "type": "integer",
-            "default": 512
-          },
-          "height": {
-            "type": "integer",
-            "default": 512
-          }
-        },
-        "required": [
-          "camera_offset",
-          "file_prefix"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "get_pie_character_motion_capture_status": {
-      "inputSchema": {
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "replace_animation_bone_tracks": {
       "inputSchema": {
         "type": "object",
@@ -3458,6 +3458,33 @@
         ]
       }
     },
+    "inspect_mesh_lod_statistics": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mesh_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "mesh_paths"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "inspect_skeletal_mesh_skinning": {
       "inputSchema": {
         "type": "object",
@@ -3505,6 +3532,173 @@
         "properties": {
           "returnValue": {
             "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "retime_single_action_montage": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "description": "动作蒙太奇路径 *"
+          },
+          "duration_seconds": {
+            "type": "number",
+            "description": "目标时长 秒 必须落在给定帧率的整数帧 *"
+          },
+          "frame_rate": {
+            "type": "integer",
+            "description": "蒙太奇数据模型帧率 *"
+          }
+        },
+        "required": [
+          "asset_path",
+          "duration_seconds",
+          "frame_rate"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "保存后的插槽片段与播放时长 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "create_animation_set_retargeter": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_mesh_path": {
+            "type": "string",
+            "description": "源网格 *"
+          },
+          "target_rig_path": {
+            "type": "string",
+            "description": "已有目标 Rig 不修改 *"
+          },
+          "source_rig_path": {
+            "type": "string",
+            "description": "新的源 Rig *"
+          },
+          "retargeter_path": {
+            "type": "string",
+            "description": "新的重定向器 *"
+          }
+        },
+        "required": [
+          "source_mesh_path",
+          "target_rig_path",
+          "source_rig_path",
+          "retargeter_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "实际链映射与辅助骨映射 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "import_skeletal_animation_set": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_files_json": {
+            "type": "string",
+            "description": "明确的 FBX 路径数组 *"
+          },
+          "destination_path": {
+            "type": "string",
+            "description": "新目标目录 *"
+          },
+          "mesh_name": {
+            "type": "string",
+            "description": "源网格名称 *"
+          }
+        },
+        "required": [
+          "source_files_json",
+          "destination_path",
+          "mesh_name"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "已保存网格 骨架及动画 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "migrate_actor_blueprint": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string",
+            "description": "原蓝图包路径 *"
+          },
+          "destination_path": {
+            "type": "string",
+            "description": "不存在的新蓝图包路径 *"
+          },
+          "parent_class_path": {
+            "type": "string",
+            "description": "已编译目标演员类 *"
+          },
+          "defaults_json": {
+            "type": "string",
+            "description": "明确默认值 对象引用使用 refPath *"
+          },
+          "level_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "全部引用关卡 不支持分区关卡 *"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "默认只预检 *",
+            "default": true
+          }
+        },
+        "required": [
+          "source_path",
+          "destination_path",
+          "parent_class_path",
+          "defaults_json",
+          "level_paths"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "保存关卡与旧路径清理结果 */"
           }
         },
         "required": [
@@ -3975,6 +4169,11 @@
             "type": "number",
             "default": 0.0,
             "description": "游戏秒 延迟越大调用越晚 范围零至六十"
+          },
+          "anchor_run_id": {
+            "type": "string",
+            "default": "",
+            "description": ""
           },
           "repeat_count": {
             "type": "integer",
@@ -4741,6 +4940,34 @@
         ]
       }
     },
+    "reimport_static_mesh": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string"
+          },
+          "source_file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_path",
+          "source_file"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "inspect_static_mesh_bounds": {
       "inputSchema": {
         "type": "object",
@@ -5087,6 +5314,111 @@
         ]
       }
     },
+    "get_niagara_capture_status": {
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "最近一次特效拍摄的真实状态 不创建或重置预览 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "capture_niagara_asset": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_path": {
+            "type": "string",
+            "description": "特效资产路径 *"
+          },
+          "age_seconds": {
+            "type": "number",
+            "description": "模拟年龄秒 *"
+          },
+          "camera_offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "相机偏移厘米 *"
+          },
+          "file_name": {
+            "type": "string",
+            "description": "任务目录与 PNG 名称 *"
+          }
+        },
+        "required": [
+          "system_path",
+          "age_seconds",
+          "camera_offset",
+          "file_name"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "图像路径 不保存资产或关卡 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "spawn_configured_pie_actor": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "class_path": {
+            "type": "string",
+            "description": "完整原生类或项目蓝图生成类路径 *"
+          },
+          "world_path": {
+            "type": "string",
+            "description": "当前 PIE 世界对象路径 不猜测主机或客机 *"
+          },
+          "properties_json": {
+            "type": "string",
+            "description": "演员公开配置属性 引用及引用数组使用 refPath *"
+          },
+          "location": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "世界坐标厘米 三个有限分量 *"
+          }
+        },
+        "required": [
+          "class_path",
+          "world_path",
+          "properties_json",
+          "location"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "已完成生成的演员和世界路径 失败销毁本次演员 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "invoke_pie_actor_function": {
       "inputSchema": {
         "type": "object",
@@ -5339,6 +5671,30 @@
       }
     },
     "inspect_animation_notifies": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "capture_blueprint_thumbnail": {
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5821,16 +6177,25 @@
         ]
       }
     },
-    "inspect_pie_characters": {
+    "run_automation_tests": {
       "inputSchema": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "test_filter": {
+            "type": "string",
+            "description": "字母 数字 下划线和点组成的测试前缀 *"
+          }
+        },
+        "required": [
+          "test_filter"
+        ]
       },
       "outputSchema": {
         "type": "object",
         "properties": {
           "returnValue": {
             "type": "string",
-            "description": "按世界排列的角色当前结果 不生成玩法输入 */"
+            "description": "启动请求 日志中的最终测试结果须另行核验 */"
           }
         },
         "required": [
@@ -5874,25 +6239,16 @@
         ]
       }
     },
-    "run_automation_tests": {
+    "inspect_pie_characters": {
       "inputSchema": {
-        "type": "object",
-        "properties": {
-          "test_filter": {
-            "type": "string",
-            "description": "字母 数字 下划线和点组成的测试前缀 *"
-          }
-        },
-        "required": [
-          "test_filter"
-        ]
+        "type": "object"
       },
       "outputSchema": {
         "type": "object",
         "properties": {
           "returnValue": {
             "type": "string",
-            "description": "启动请求 日志中的最终测试结果须另行核验 */"
+            "description": "按世界排列的角色当前结果 不生成玩法输入 */"
           }
         },
         "required": [
@@ -5910,32 +6266,6 @@
           "returnValue": {
             "type": "string",
             "description": "请求结果 不启动其它编辑器 不修改持久配置 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "rebind_asset_import_sources": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "requests_json": {
-            "type": "string",
-            "description": "每项提供 asset 资产和 source 永久源文件路径 *"
-          }
-        },
-        "required": [
-          "requests_json"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "逐项保存的资产及源文件 不重新导入或修改内容 */"
           }
         },
         "required": [
@@ -5967,6 +6297,32 @@
           "returnValue": {
             "type": "boolean",
             "description": "有效按键是否发送 不修改持久配置 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "rebind_asset_import_sources": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requests_json": {
+            "type": "string",
+            "description": "每项提供 asset 资产和 source 永久源文件路径 *"
+          }
+        },
+        "required": [
+          "requests_json"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "逐项保存的资产及源文件 不重新导入或修改内容 */"
           }
         },
         "required": [
@@ -6053,175 +6409,6 @@
           "returnValue": {
             "type": "string",
             "description": "JSON 导出目录 数量和清单路径 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "retime_single_action_montage": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "asset_path": {
-            "type": "string",
-            "description": "动作蒙太奇路径 *"
-          },
-          "duration_seconds": {
-            "type": "number",
-            "description": "目标时长 秒 必须落在给定帧率的整数帧 *"
-          },
-          "frame_rate": {
-            "type": "integer",
-            "description": "蒙太奇数据模型帧率 *"
-          }
-        },
-        "required": [
-          "asset_path",
-          "duration_seconds",
-          "frame_rate"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "保存后的插槽片段与播放时长 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "capture_niagara_asset": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "system_path": {
-            "type": "string",
-            "description": "特效资产路径 *"
-          },
-          "age_seconds": {
-            "type": "number",
-            "description": "模拟年龄秒 *"
-          },
-          "camera_offset": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "相机偏移厘米 *"
-          },
-          "file_name": {
-            "type": "string",
-            "description": "任务目录与 PNG 名称 *"
-          }
-        },
-        "required": [
-          "system_path",
-          "age_seconds",
-          "camera_offset",
-          "file_name"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "图像路径 不保存资产或关卡 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "get_niagara_capture_status": {
-      "inputSchema": {
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "最近一次特效拍摄的真实状态 不创建或重置预览 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "spawn_configured_pie_actor": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "class_path": {
-            "type": "string",
-            "description": "完整原生类或项目蓝图生成类路径 *"
-          },
-          "world_path": {
-            "type": "string",
-            "description": "当前 PIE 世界对象路径 不猜测主机或客机 *"
-          },
-          "properties_json": {
-            "type": "string",
-            "description": "演员公开配置属性 引用及引用数组使用 refPath *"
-          },
-          "location": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "世界坐标厘米 三个有限分量 *"
-          }
-        },
-        "required": [
-          "class_path",
-          "world_path",
-          "properties_json",
-          "location"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "已完成生成的演员和世界路径 失败销毁本次演员 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_pie_character_runtime": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "player_index": {
-            "type": "integer",
-            "description": "本地玩家索引",
-            "default": 0
-          },
-          "actor_path": {
-            "type": "string",
-            "default": ""
-          }
-        }
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "角色动画和实际物品只读快照"
           }
         },
         "required": [
@@ -6361,6 +6548,260 @@
       }
     },
     "validate_monster_director_assets": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_pie_character_runtime": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_index": {
+            "type": "integer",
+            "description": "本地玩家索引",
+            "default": 0
+          },
+          "actor_path": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "角色动画和实际物品只读快照"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_niagara_parameters": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "system_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_niagara_parameters": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_path": {
+            "type": "string"
+          },
+          "changes_json": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "system_path",
+          "changes_json"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_niagara_burst_layer": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_path": {
+            "type": "string"
+          },
+          "layer_json": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "system_path",
+          "layer_json"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_asset_properties": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string"
+          },
+          "properties_json": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_path",
+          "properties_json"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_niagara_particle_stage": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system_path": {
+            "type": "string"
+          },
+          "emitter_name": {
+            "type": "string"
+          },
+          "stage_json": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "system_path",
+          "emitter_name",
+          "stage_json"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "create_particle_surface_material": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "material_path": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "material_path",
+          "kind"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "record_pie_player_view": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_prefix": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "number",
+            "default": 5.0
+          },
+          "fps": {
+            "type": "integer",
+            "default": 24
+          },
+          "width": {
+            "type": "integer",
+            "default": 960
+          },
+          "height": {
+            "type": "integer",
+            "default": 540
+          }
+        },
+        "required": [
+          "file_prefix"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "get_pie_view_recording_status": {
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -6572,219 +7013,30 @@
         ]
       }
     },
-    "configure_asset_properties": {
+    "reparent_skeletal_mesh_socket": {
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_path": {
+          "mesh_path": {
             "type": "string"
           },
-          "properties_json": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "asset_path",
-          "properties_json"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "record_pie_player_view": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "file_prefix": {
+          "socket_name": {
             "type": "string"
           },
-          "duration_seconds": {
-            "type": "number",
-            "default": 5.0
-          },
-          "fps": {
-            "type": "integer",
-            "default": 24
-          },
-          "width": {
-            "type": "integer",
-            "default": 960
-          },
-          "height": {
-            "type": "integer",
-            "default": 540
-          }
-        },
-        "required": [
-          "file_prefix"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "get_pie_view_recording_status": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_niagara_parameters": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "system_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "system_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_niagara_burst_layer": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "system_path": {
+          "parent_bone_name": {
             "type": "string"
           },
-          "layer_json": {
-            "type": "string"
+          "dry_run": {
+            "type": "boolean",
+            "default": true
           }
         },
         "required": [
-          "system_path",
-          "layer_json"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_niagara_particle_stage": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "system_path": {
-            "type": "string"
-          },
-          "emitter_name": {
-            "type": "string"
-          },
-          "stage_json": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "system_path",
-          "emitter_name",
-          "stage_json"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_niagara_parameters": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "system_path": {
-            "type": "string"
-          },
-          "changes_json": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "system_path",
-          "changes_json"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "create_particle_surface_material": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "material_path": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "material_path",
-          "kind"
-        ]
+          "mesh_path",
+          "socket_name",
+          "parent_bone_name"
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -6961,50 +7213,6 @@
         ]
       }
     },
-    "configure_right_hand_grip_rotation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "base_path": {
-            "type": "string"
-          },
-          "child_layer_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "main_path": {
-            "type": "string"
-          },
-          "graph_name": {
-            "type": "string"
-          },
-          "before_node_guid": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "base_path",
-          "child_layer_paths",
-          "main_path",
-          "graph_name",
-          "before_node_guid"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "sample_hand_handling_surface": {
       "inputSchema": {
         "type": "object",
@@ -7150,57 +7358,36 @@
         ]
       }
     },
-    "reparent_skeletal_mesh_socket": {
+    "configure_right_hand_grip_rotation": {
       "inputSchema": {
         "type": "object",
         "properties": {
-          "mesh_path": {
+          "base_path": {
             "type": "string"
           },
-          "socket_name": {
+          "child_layer_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "main_path": {
             "type": "string"
           },
-          "parent_bone_name": {
+          "graph_name": {
             "type": "string"
           },
-          "dry_run": {
-            "type": "boolean",
-            "default": true
-          }
-        },
-        "required": [
-          "mesh_path",
-          "socket_name",
-          "parent_bone_name"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
+          "before_node_guid": {
             "type": "string"
           }
         },
+        "additionalProperties": false,
         "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "reimport_static_mesh": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "asset_path": {
-            "type": "string"
-          },
-          "source_file": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "asset_path",
-          "source_file"
+          "base_path",
+          "child_layer_paths",
+          "main_path",
+          "graph_name",
+          "before_node_guid"
         ]
       },
       "outputSchema": {
@@ -7330,33 +7517,6 @@
           "returnValue": {
             "type": "string",
             "description": "实际网络模式与进程内选项 仅修改当前编辑器内存 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_mesh_lod_statistics": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "mesh_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "mesh_paths"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
           }
         },
         "required": [
@@ -7783,48 +7943,6 @@
         ]
       }
     },
-    "inspect_static_lighting": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "expected_level": {
-            "type": "string",
-            "description": "明确的当前关卡包路径 *"
-          },
-          "center": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "包围盒中心厘米 三个有限数值 *"
-          },
-          "extent": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "包围盒半尺寸厘米 全零读取整个世界 *"
-          }
-        },
-        "required": [
-          "expected_level",
-          "center",
-          "extent"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "原生网格检查与组件清单 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "build_static_lighting": {
       "inputSchema": {
         "type": "object",
@@ -7871,6 +7989,48 @@
         ]
       }
     },
+    "inspect_static_lighting": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expected_level": {
+            "type": "string",
+            "description": "明确的当前关卡包路径 *"
+          },
+          "center": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "包围盒中心厘米 三个有限数值 *"
+          },
+          "extent": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "包围盒半尺寸厘米 全零读取整个世界 *"
+          }
+        },
+        "required": [
+          "expected_level",
+          "center",
+          "extent"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "原生网格检查与组件清单 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "build_gpu_lightmass": {
       "inputSchema": {
         "type": "object",
@@ -7900,6 +8060,14 @@
           "workload_factor": {
             "type": "integer",
             "default": 2
+          },
+          "volume_cell_size": {
+            "type": "integer",
+            "default": 400
+          },
+          "volume_quality": {
+            "type": "integer",
+            "default": 1
           }
         },
         "required": [
@@ -8019,6 +8187,34 @@
         ]
       }
     },
+    "build_reflection_captures": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expected_level": {
+            "type": "string"
+          },
+          "build_data_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_level",
+          "build_data_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "build_texture_streaming_data": {
       "inputSchema": {
         "type": "object",
@@ -8043,20 +8239,44 @@
         ]
       }
     },
-    "build_reflection_captures": {
+    "inspect_gpu_lightmass": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expected_level": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_level"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "prepare_gpu_lightmass_scene": {
       "inputSchema": {
         "type": "object",
         "properties": {
           "expected_level": {
             "type": "string"
           },
-          "build_data_path": {
-            "type": "string"
+          "dry_run": {
+            "type": "boolean",
+            "default": true
           }
         },
         "required": [
-          "expected_level",
-          "build_data_path"
+          "expected_level"
         ]
       },
       "outputSchema": {
@@ -8691,6 +8911,107 @@
     }
   },
   "BBBControlRigAuthoringToolset": {
+    "remap_animation_bone_times": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "animation_path": {
+            "type": "string",
+            "description": "待更新的自有无通知无曲线骨骼动画 *"
+          },
+          "mesh_path": {
+            "type": "string",
+            "description": "实际装备网格 *"
+          },
+          "duration_seconds": {
+            "type": "number",
+            "description": "目标时长 秒 必须为整数帧 *"
+          },
+          "frame_rate": {
+            "type": "integer",
+            "description": "目标帧率 *"
+          },
+          "time_maps_json": {
+            "type": "string",
+            "description": "骨骼名到目标秒数与原动画秒数对应点的映射 其它骨骼等比例播放 *"
+          },
+          "source_animation_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "animation_path",
+          "mesh_path",
+          "duration_seconds",
+          "frame_rate",
+          "time_maps_json",
+          "source_animation_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "保存后的时长 帧数与重映射骨骼 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_sequence_attachment_animation": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_path": {
+            "type": "string",
+            "description": "编辑序列路径 *"
+          },
+          "label": {
+            "type": "string",
+            "description": "附件绑定名称 *"
+          },
+          "animation_path": {
+            "type": "string",
+            "description": "附件动画路径 *"
+          },
+          "first_frame": {
+            "type": "integer",
+            "description": "包含的起始显示帧 *"
+          },
+          "end_frame": {
+            "type": "integer",
+            "description": "不包含的结束显示帧 *"
+          },
+          "play_rate": {
+            "type": "number",
+            "description": "源动画秒数与序列秒数之比 *"
+          }
+        },
+        "required": [
+          "sequence_path",
+          "label",
+          "animation_path",
+          "first_frame",
+          "end_frame",
+          "play_rate"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "已保存的时间范围与回读速度 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "export_sequence_pose_audit": {
       "inputSchema": {
         "type": "object",
@@ -9078,42 +9399,6 @@
           "returnValue": {
             "type": "string",
             "description": "接触目标和手持相对变换 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_sequence_animation_source": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "sequence_path": {
-            "type": "string",
-            "description": "保留的矫正序列 *"
-          },
-          "animation_path": {
-            "type": "string",
-            "description": "新源动作 *"
-          },
-          "mesh_path": {
-            "type": "string",
-            "description": "角色网格 *"
-          }
-        },
-        "required": [
-          "sequence_path",
-          "animation_path",
-          "mesh_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "已保存的源动作与播放区间 */"
           }
         },
         "required": [
@@ -9904,6 +10189,42 @@
         ]
       }
     },
+    "bake_control_rig_animation": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_path": {
+            "type": "string",
+            "description": "编辑序列 *"
+          },
+          "animation_path": {
+            "type": "string",
+            "description": "目标动画 必须先取得写入权限 *"
+          },
+          "mesh_path": {
+            "type": "string",
+            "description": "序列中唯一的目标网格 *"
+          }
+        },
+        "required": [
+          "sequence_path",
+          "animation_path",
+          "mesh_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "导出资产与采样长度 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "create_control_rig_sequence": {
       "inputSchema": {
         "type": "object",
@@ -9938,42 +10259,6 @@
           "returnValue": {
             "type": "string",
             "description": "序列与帧范围 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "bake_control_rig_animation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "sequence_path": {
-            "type": "string",
-            "description": "编辑序列 *"
-          },
-          "animation_path": {
-            "type": "string",
-            "description": "目标动画 必须先取得写入权限 *"
-          },
-          "mesh_path": {
-            "type": "string",
-            "description": "序列中唯一的目标网格 *"
-          }
-        },
-        "required": [
-          "sequence_path",
-          "animation_path",
-          "mesh_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "导出资产与采样长度 */"
           }
         },
         "required": [
@@ -10049,107 +10334,6 @@
         ]
       }
     },
-    "remap_animation_bone_times": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "animation_path": {
-            "type": "string",
-            "description": "待更新的自有无通知无曲线骨骼动画 *"
-          },
-          "mesh_path": {
-            "type": "string",
-            "description": "实际装备网格 *"
-          },
-          "duration_seconds": {
-            "type": "number",
-            "description": "目标时长 秒 必须为整数帧 *"
-          },
-          "frame_rate": {
-            "type": "integer",
-            "description": "目标帧率 *"
-          },
-          "time_maps_json": {
-            "type": "string",
-            "description": "骨骼名到目标秒数与原动画秒数对应点的映射 其它骨骼等比例播放 *"
-          },
-          "source_animation_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "animation_path",
-          "mesh_path",
-          "duration_seconds",
-          "frame_rate",
-          "time_maps_json",
-          "source_animation_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "保存后的时长 帧数与重映射骨骼 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_sequence_attachment_animation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "sequence_path": {
-            "type": "string",
-            "description": "编辑序列路径 *"
-          },
-          "label": {
-            "type": "string",
-            "description": "附件绑定名称 *"
-          },
-          "animation_path": {
-            "type": "string",
-            "description": "附件动画路径 *"
-          },
-          "first_frame": {
-            "type": "integer",
-            "description": "包含的起始显示帧 *"
-          },
-          "end_frame": {
-            "type": "integer",
-            "description": "不包含的结束显示帧 *"
-          },
-          "play_rate": {
-            "type": "number",
-            "description": "源动画秒数与序列秒数之比 *"
-          }
-        },
-        "required": [
-          "sequence_path",
-          "label",
-          "animation_path",
-          "first_frame",
-          "end_frame",
-          "play_rate"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "已保存的时间范围与回读速度 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "inspect_control_rig_graph": {
       "inputSchema": {
         "type": "object",
@@ -10169,6 +10353,42 @@
           "returnValue": {
             "type": "string",
             "description": "官方 RigVM 图表内容 不求解或保存资产 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_sequence_animation_source": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_path": {
+            "type": "string",
+            "description": "保留的矫正序列 *"
+          },
+          "animation_path": {
+            "type": "string",
+            "description": "新源动作 *"
+          },
+          "mesh_path": {
+            "type": "string",
+            "description": "角色网格 *"
+          }
+        },
+        "required": [
+          "sequence_path",
+          "animation_path",
+          "mesh_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "已保存的源动作与播放区间 */"
           }
         },
         "required": [
@@ -10627,6 +10847,72 @@
           "returnValue": {
             "type": "string",
             "description": "性能状态 JSON */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_scene_frame_metrics": {
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_scene_test_view": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "rotation": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "width": {
+            "type": "integer",
+            "default": 1920
+          },
+          "height": {
+            "type": "integer",
+            "default": 1080
+          },
+          "quality": {
+            "type": "integer",
+            "default": 3
+          },
+          "fov": {
+            "type": "number",
+            "default": 90.0
+          }
+        },
+        "required": [
+          "position",
+          "rotation"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
           }
         },
         "required": [
@@ -12064,6 +12350,57 @@
         ]
       }
     },
+    "import_asset_pack_archive": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archive_path": {
+            "type": "string",
+            "description": "原始 ZIP 文件 *"
+          },
+          "archive_content_root": {
+            "type": "string",
+            "description": "ZIP 内原包内容根 *"
+          },
+          "source_package_root": {
+            "type": "string",
+            "description": "资源包原始 Game 根 *"
+          },
+          "destination_root": {
+            "type": "string",
+            "description": "不存在的第三方目标根 *"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "仅检查文件和路径 *",
+            "default": true
+          },
+          "finalize_only": {
+            "type": "boolean",
+            "description": "迁移中断后只核验目标并清理无引用源跳转 不再解压或移动 *",
+            "default": false
+          }
+        },
+        "required": [
+          "archive_path",
+          "archive_content_root",
+          "source_package_root",
+          "destination_root"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "文件清单与原生引用迁移结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "configure_monster_blood_residue": {
       "inputSchema": {
         "type": "object",
@@ -12199,57 +12536,6 @@
           "returnValue"
         ]
       }
-    },
-    "import_asset_pack_archive": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "archive_path": {
-            "type": "string",
-            "description": "原始 ZIP 文件 *"
-          },
-          "archive_content_root": {
-            "type": "string",
-            "description": "ZIP 内原包内容根 *"
-          },
-          "source_package_root": {
-            "type": "string",
-            "description": "资源包原始 Game 根 *"
-          },
-          "destination_root": {
-            "type": "string",
-            "description": "不存在的第三方目标根 *"
-          },
-          "dry_run": {
-            "type": "boolean",
-            "description": "仅检查文件和路径 *",
-            "default": true
-          },
-          "finalize_only": {
-            "type": "boolean",
-            "description": "迁移中断后只核验目标并清理无引用源跳转 不再解压或移动 *",
-            "default": false
-          }
-        },
-        "required": [
-          "archive_path",
-          "archive_content_root",
-          "source_package_root",
-          "destination_root"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "文件清单与原生引用迁移结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
     }
   },
   "BBBAnimationPreviewToolset": {
@@ -12287,116 +12573,6 @@
           "returnValue": {
             "type": "string",
             "description": "状态 路径 样本数量及探针自身耗时 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "submit_monster_hit_ray": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "start": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "射线起点 三个厘米坐标 *"
-          },
-          "end": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "射线终点 三个厘米坐标 *"
-          },
-          "damage": {
-            "type": "number",
-            "description": "零至一万的伤害 *"
-          }
-        },
-        "required": [
-          "start",
-          "end",
-          "damage"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "实际部位与输入提交结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "capture_monster_hit_scene": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "start": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "射线起点 三个厘米坐标 *"
-          },
-          "end": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "射线终点 三个厘米坐标 *"
-          },
-          "view_location": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "截图相机位置 三个厘米坐标 *"
-          },
-          "view_target": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "明确的画面中心 三个厘米坐标 不使用长射线中点猜测构图 *"
-          },
-          "file_prefix": {
-            "type": "string",
-            "description": "唯一临时截图前缀 *"
-          },
-          "damage": {
-            "type": "number",
-            "description": "有效伤害 零仅产生表现 正值经公开伤害输入验证损毁 *",
-            "default": 0
-          },
-          "sample_seconds": {
-            "type": "number",
-            "description": "命中到截图的实际游戏秒数 零点一二至三秒 *",
-            "default": 0.12
-          }
-        },
-        "required": [
-          "start",
-          "end",
-          "view_location",
-          "view_target",
-          "file_prefix"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "截图编号 使用 inspect_animation_transition_capture 查询结果 */"
           }
         },
         "required": [
@@ -12846,6 +13022,116 @@
         ]
       }
     },
+    "capture_monster_hit_scene": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "射线起点 三个厘米坐标 *"
+          },
+          "end": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "射线终点 三个厘米坐标 *"
+          },
+          "view_location": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "截图相机位置 三个厘米坐标 *"
+          },
+          "view_target": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "明确的画面中心 三个厘米坐标 不使用长射线中点猜测构图 *"
+          },
+          "file_prefix": {
+            "type": "string",
+            "description": "唯一临时截图前缀 *"
+          },
+          "damage": {
+            "type": "number",
+            "description": "有效伤害 零仅产生表现 正值经公开伤害输入验证损毁 *",
+            "default": 0
+          },
+          "sample_seconds": {
+            "type": "number",
+            "description": "命中到截图的实际游戏秒数 零点一二至三秒 *",
+            "default": 0.12
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "view_location",
+          "view_target",
+          "file_prefix"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "截图编号 使用 inspect_animation_transition_capture 查询结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "submit_monster_hit_ray": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "射线起点 三个厘米坐标 *"
+          },
+          "end": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "射线终点 三个厘米坐标 *"
+          },
+          "damage": {
+            "type": "number",
+            "description": "零至一万的伤害 *"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "damage"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "实际部位与输入提交结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "capture_animation_views": {
       "inputSchema": {
         "type": "object",
@@ -12951,60 +13237,38 @@
     }
   },
   "BBBAnimationGraphToolset": {
-    "configure_fact_combat_transition_blends": {
+    "restore_character_directional_cycle": {
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_path": {
-            "type": "string",
-            "description": "独占持有的项目僵尸动画蓝图 *"
+          "base_layer_path": {
+            "type": "string"
           },
-          "movement_duration": {
-            "type": "number",
-            "description": "普通移动转换秒数 *",
-            "default": 0.22
+          "child_layer_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
-          "attack_enter_duration": {
-            "type": "number",
-            "description": "攻击入场秒数 *",
-            "default": 0.08
+          "reference_content_directory": {
+            "type": "string"
           },
-          "attack_exit_duration": {
-            "type": "number",
-            "description": "攻击退出秒数 *",
-            "default": 0.16
-          },
-          "hit_enter_duration": {
-            "type": "number",
-            "description": "踉跄入场秒数 *",
-            "default": 0.07
-          },
-          "hit_exit_duration": {
-            "type": "number",
-            "description": "踉跄恢复秒数 *",
-            "default": 0.18
-          },
-          "crawl_duration": {
-            "type": "number",
-            "description": "持续爬行姿态入场秒数 *",
-            "default": 0.28
-          },
-          "death_duration": {
-            "type": "number",
-            "description": "死亡入场秒数 *",
-            "default": 0.04
+          "reference_relative_package": {
+            "type": "string"
           }
         },
         "required": [
-          "asset_path"
+          "base_layer_path",
+          "child_layer_paths",
+          "reference_content_directory",
+          "reference_relative_package"
         ]
       },
       "outputSchema": {
         "type": "object",
         "properties": {
           "returnValue": {
-            "type": "string",
-            "description": "转换数量与无警告编译保存结果 */"
+            "type": "string"
           }
         },
         "required": [
@@ -13112,6 +13376,153 @@
           "returnValue": {
             "type": "string",
             "description": "当前实体 生命 移动 爬行与导航诊断 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "capture_monster_stagger_samples": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "actor_blueprint_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "明确表现蓝图 每批最多十项 *"
+          },
+          "hit_region": {
+            "type": "integer",
+            "description": "六种命中部位编号 *"
+          },
+          "sample_progress": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "踉跄进度 至多三项 一表示结束回移动 *"
+          },
+          "file_prefix": {
+            "type": "string",
+            "description": "Saved/temp 下不存在的截图前缀 *"
+          }
+        },
+        "required": [
+          "actor_blueprint_paths",
+          "hit_region",
+          "sample_progress",
+          "file_prefix"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "正式蓝图运行图 骨骼位置 截图与临时对象清理结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_fact_combat_transition_blends": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "description": "独占持有的项目僵尸动画蓝图 *"
+          },
+          "movement_duration": {
+            "type": "number",
+            "description": "普通移动转换秒数 *",
+            "default": 0.22
+          },
+          "attack_enter_duration": {
+            "type": "number",
+            "description": "攻击入场秒数 *",
+            "default": 0.08
+          },
+          "attack_exit_duration": {
+            "type": "number",
+            "description": "攻击退出秒数 *",
+            "default": 0.16
+          },
+          "hit_enter_duration": {
+            "type": "number",
+            "description": "踉跄入场秒数 *",
+            "default": 0.07
+          },
+          "hit_exit_duration": {
+            "type": "number",
+            "description": "踉跄恢复秒数 *",
+            "default": 0.18
+          },
+          "crawl_duration": {
+            "type": "number",
+            "description": "持续爬行姿态入场秒数 *",
+            "default": 0.28
+          },
+          "death_duration": {
+            "type": "number",
+            "description": "死亡入场秒数 *",
+            "default": 0.04
+          }
+        },
+        "required": [
+          "asset_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "转换数量与无警告编译保存结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_fact_body_stagger_state": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "description": "独占持有的项目僵尸动画蓝图 *"
+          },
+          "sequence_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "头部 左臂 右臂 左腿 右腿五个同骨架序列 *"
+          },
+          "blend_duration": {
+            "type": "number",
+            "description": "惯性混合秒数 *",
+            "default": 0.12
+          }
+        },
+        "required": [
+          "asset_path",
+          "sequence_paths"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "无警告编译保存结果 */"
           }
         },
         "required": [
@@ -13723,131 +14134,6 @@
         ]
       }
     },
-    "configure_fact_body_stagger_state": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "asset_path": {
-            "type": "string",
-            "description": "独占持有的项目僵尸动画蓝图 *"
-          },
-          "sequence_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "头部 左臂 右臂 左腿 右腿五个同骨架序列 *"
-          },
-          "blend_duration": {
-            "type": "number",
-            "description": "惯性混合秒数 *",
-            "default": 0.12
-          }
-        },
-        "required": [
-          "asset_path",
-          "sequence_paths"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "无警告编译保存结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "capture_monster_stagger_samples": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "actor_blueprint_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "明确表现蓝图 每批最多十项 *"
-          },
-          "hit_region": {
-            "type": "integer",
-            "description": "六种命中部位编号 *"
-          },
-          "sample_progress": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "踉跄进度 至多三项 一表示结束回移动 *"
-          },
-          "file_prefix": {
-            "type": "string",
-            "description": "Saved/temp 下不存在的截图前缀 *"
-          }
-        },
-        "required": [
-          "actor_blueprint_paths",
-          "hit_region",
-          "sample_progress",
-          "file_prefix"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "正式蓝图运行图 骨骼位置 截图与临时对象清理结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "restore_character_directional_cycle": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "base_layer_path": {
-            "type": "string"
-          },
-          "child_layer_paths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "reference_content_directory": {
-            "type": "string"
-          },
-          "reference_relative_package": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "base_layer_path",
-          "child_layer_paths",
-          "reference_content_directory",
-          "reference_relative_package"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "create_weapon_aim_additive": {
       "inputSchema": {
         "type": "object",
@@ -13986,6 +14272,30 @@
         ]
       }
     },
+    "create_slime_assets": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destination_root": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination_root"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "import_special_infected_prefabs": {
       "inputSchema": {
         "type": "object",
@@ -14024,17 +14334,158 @@
           "returnValue"
         ]
       }
-    },
-    "create_slime_assets": {
+    }
+  },
+  "BBBMonsterGoreToolset": {
+    "import_special_infected_gore": {
       "inputSchema": {
         "type": "object",
         "properties": {
-          "destination_root": {
+          "definition_path": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "part_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "default": []
+          }
+        },
+        "required": [
+          "definition_path",
+          "phase"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
             "type": "string"
           }
         },
         "required": [
-          "destination_root"
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_monster_presentation": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "save_monster_presentation": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "import_monster_hit_profile": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition_path": {
+            "type": "string"
+          },
+          "region": {
+            "type": "integer"
+          },
+          "source_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_path",
+          "region",
+          "source_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_monster_wound_materials": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_monster_gore_assets": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "definition_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "definition_path"
         ]
       },
       "outputSchema": {
@@ -14051,6 +14502,71 @@
     }
   },
   "BBBHitReactionToolset": {
+    "inspect_zombie_gib_presentation": {
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "当前真实 PIE 世界碎片池的模拟 静止与分配数 不改变池状态 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_pie_audio_device": {
+      "inputSchema": {
+        "type": "object"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "当前 PIE 音频设备 静音 总音量与非实时混音状态 不修改配置 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_corpse_physics_asset": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "description": "已独占签出的自有物理资产 *"
+          },
+          "total_mass_kg": {
+            "type": "number",
+            "description": "完整身体质量 三十五至一百五十千克 *",
+            "default": 75.0
+          }
+        },
+        "required": [
+          "asset_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "当前刚体质量和 BBBCorpse 约束 不自动保存 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "inspect_physics_asset_constraints": {
       "inputSchema": {
         "type": "object",
@@ -14077,22 +14593,27 @@
         ]
       }
     },
-    "configure_corpse_physics_asset": {
+    "create_blood_residue_material": {
       "inputSchema": {
         "type": "object",
         "properties": {
-          "asset_path": {
+          "material_path": {
             "type": "string",
-            "description": "已独占签出的自有物理资产 *"
+            "description": "新材质路径 *"
           },
-          "total_mass_kg": {
-            "type": "number",
-            "description": "完整身体质量 三十五至一百五十千克 *",
-            "default": 75
+          "mask_path": {
+            "type": "string",
+            "description": "初始形状纹理 *"
+          },
+          "noise_path": {
+            "type": "string",
+            "description": "细节噪声纹理 *"
           }
         },
         "required": [
-          "asset_path"
+          "material_path",
+          "mask_path",
+          "noise_path"
         ]
       },
       "outputSchema": {
@@ -14100,7 +14621,7 @@
         "properties": {
           "returnValue": {
             "type": "string",
-            "description": "当前刚体质量和 BBBCorpse 约束 不自动保存 */"
+            "description": "原生创建 保存结果 */"
           }
         },
         "required": [
@@ -14108,7 +14629,59 @@
         ]
       }
     },
-    "inspect_pie_audio_device": {
+    "preview_blood_residue": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settings_path": {
+            "type": "string",
+            "description": "正式血效配置 *"
+          },
+          "positions_json": {
+            "type": "string",
+            "description": "一至六十四个接触位置 JSON 数组 *"
+          },
+          "direction": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "入射方向 *"
+          },
+          "normal": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "表面外法线 *"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "变化种子 *",
+            "default": 1
+          }
+        },
+        "required": [
+          "settings_path",
+          "positions_json",
+          "direction",
+          "normal"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "表现接触提交结果 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "inspect_blood_residue": {
       "inputSchema": {
         "type": "object"
       },
@@ -14117,7 +14690,58 @@
         "properties": {
           "returnValue": {
             "type": "string",
-            "description": "当前 PIE 音频设备 静音 总音量与非实时混音状态 不修改配置 */"
+            "description": "当前 PIE 血迹数量 有效形状 方向 寿命与处理预算 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "start_blood_residue_capture": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "settings_path": {
+            "type": "string",
+            "description": "正式血效配置 *"
+          },
+          "scenario": {
+            "type": "string",
+            "description": "floor wall slope edge accumulation 四类表面或连续命中 *"
+          },
+          "file_prefix": {
+            "type": "string",
+            "description": "Saved/temp 下的任务目录名 *"
+          },
+          "seed": {
+            "type": "integer",
+            "description": "变化种子 *",
+            "default": 1
+          },
+          "duration_seconds": {
+            "type": "number",
+            "description": "四至一百三十秒实际游戏时间 *",
+            "default": 4.0
+          },
+          "aging_time_scale": {
+            "type": "number",
+            "description": "落定六秒后寿命验收时间倍率 一至二十 完成时还原 *",
+            "default": 1.0
+          }
+        },
+        "required": [
+          "settings_path",
+          "scenario",
+          "file_prefix"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "采样编号 使用 inspect_skeletal_hit_reaction_capture 查询 */"
           }
         },
         "required": [
@@ -14268,6 +14892,46 @@
           "returnValue": {
             "type": "string",
             "description": "跨帧诊断编号 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "configure_pie_hit_tuning": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "actor_path": {
+            "type": "string"
+          },
+          "presentation_path": {
+            "type": "string"
+          },
+          "region": {
+            "type": "integer"
+          },
+          "linear_scale": {
+            "type": "number",
+            "default": 1.0
+          },
+          "angular_scale": {
+            "type": "number",
+            "default": 1.0
+          }
+        },
+        "required": [
+          "actor_path",
+          "presentation_path",
+          "region"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
           }
         },
         "required": [
@@ -14636,219 +15300,6 @@
         ]
       }
     },
-    "create_blood_residue_material": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "material_path": {
-            "type": "string",
-            "description": "新材质路径 *"
-          },
-          "mask_path": {
-            "type": "string",
-            "description": "初始形状纹理 *"
-          },
-          "noise_path": {
-            "type": "string",
-            "description": "细节噪声纹理 *"
-          }
-        },
-        "required": [
-          "material_path",
-          "mask_path",
-          "noise_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "原生创建 保存结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "preview_blood_residue": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "settings_path": {
-            "type": "string",
-            "description": "正式血效配置 *"
-          },
-          "positions_json": {
-            "type": "string",
-            "description": "一至六十四个接触位置 JSON 数组 *"
-          },
-          "direction": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "入射方向 *"
-          },
-          "normal": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            },
-            "description": "表面外法线 *"
-          },
-          "seed": {
-            "type": "integer",
-            "description": "变化种子 *",
-            "default": 1
-          }
-        },
-        "required": [
-          "settings_path",
-          "positions_json",
-          "direction",
-          "normal"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "表现接触提交结果 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_blood_residue": {
-      "inputSchema": {
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "当前 PIE 血迹数量 有效形状 方向 寿命与处理预算 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "start_blood_residue_capture": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "settings_path": {
-            "type": "string",
-            "description": "正式血效配置 *"
-          },
-          "scenario": {
-            "type": "string",
-            "description": "floor wall slope edge accumulation 四类表面或连续命中 *"
-          },
-          "file_prefix": {
-            "type": "string",
-            "description": "Saved/temp 下的任务目录名 *"
-          },
-          "seed": {
-            "type": "integer",
-            "description": "变化种子 *",
-            "default": 1
-          },
-          "duration_seconds": {
-            "type": "number",
-            "description": "四至一百三十秒实际游戏时间 *",
-            "default": 4
-          },
-          "aging_time_scale": {
-            "type": "number",
-            "description": "落定六秒后寿命验收时间倍率 一至二十 完成时还原 *",
-            "default": 1
-          }
-        },
-        "required": [
-          "settings_path",
-          "scenario",
-          "file_prefix"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "采样编号 使用 inspect_skeletal_hit_reaction_capture 查询 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_zombie_gib_presentation": {
-      "inputSchema": {
-        "type": "object"
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string",
-            "description": "当前真实 PIE 世界碎片池的模拟 静止与分配数 不改变池状态 */"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_pie_hit_tuning": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "actor_path": {
-            "type": "string"
-          },
-          "presentation_path": {
-            "type": "string"
-          },
-          "region": {
-            "type": "integer"
-          },
-          "linear_scale": {
-            "type": "number",
-            "default": 1.0
-          },
-          "angular_scale": {
-            "type": "number",
-            "default": 1.0
-          }
-        },
-        "required": [
-          "actor_path",
-          "presentation_path",
-          "region"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
     "configure_hit_reaction_profile": {
       "inputSchema": {
         "type": "object",
@@ -14882,6 +15333,73 @@
     }
   },
   "BBBMeleeToolset": {
+    "inspect_upper_body_mask": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_path": {
+            "type": "string",
+            "description": "角色主动画蓝图 *"
+          }
+        },
+        "required": [
+          "blueprint_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "遮罩模式及实际骨骼权重 不修改骨架 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
+    "stage_upper_body_blend": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blueprint_path": {
+            "type": "string",
+            "description": "自有角色主动画蓝图 *"
+          },
+          "task_directory": {
+            "type": "string",
+            "description": "独立项目 Saved/temp 下的暂存目录 *"
+          },
+          "source_project_directory": {
+            "type": "string",
+            "description": "正式项目根目录 *"
+          },
+          "expected_source_sha256": {
+            "type": "string",
+            "description": "正式资产预检摘要 *"
+          }
+        },
+        "required": [
+          "blueprint_path",
+          "task_directory",
+          "source_project_directory",
+          "expected_source_sha256"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string",
+            "description": "严格编译后的暂存文件与摘要 不保存正式资产 */"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "register_melee_equipment": {
       "inputSchema": {
         "type": "object",
@@ -15284,6 +15802,36 @@
         ]
       }
     },
+    "configure_root_motion_retargeter": {
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_path": {
+            "type": "string",
+            "description": "已独占签出或打开添加的独立重定向器 *"
+          },
+          "source_mesh_path": {
+            "type": "string",
+            "description": "与本批源动画骨架一致的预览网格 *"
+          }
+        },
+        "required": [
+          "asset_path",
+          "source_mesh_path"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "returnValue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "returnValue"
+        ]
+      }
+    },
     "retarget_sequences": {
       "inputSchema": {
         "type": "object",
@@ -15327,37 +15875,7 @@
         ]
       }
     },
-    "configure_root_motion_retargeter": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "asset_path": {
-            "type": "string",
-            "description": "已独占签出或打开添加的独立重定向器 *"
-          },
-          "source_mesh_path": {
-            "type": "string",
-            "description": "与本批源动画骨架一致的预览网格 *"
-          }
-        },
-        "required": [
-          "asset_path",
-          "source_mesh_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_animation_poses": {
+    "open_new_assets_for_add": {
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15366,21 +15884,11 @@
             "items": {
               "type": "string"
             },
-            "description": "动画序列路径 *"
-          },
-          "mesh_path": {
-            "type": "string",
-            "description": "明确预览网格 空字符串使用动画骨架 *"
-          },
-          "sample_count": {
-            "type": "integer",
-            "description": "均匀采样数 二至一百零一 零表示所有帧 *",
-            "default": 13
+            "description": "已存在但尚未纳入 Perforce 的自有资产包 *"
           }
         },
         "required": [
-          "asset_paths",
-          "mesh_path"
+          "asset_paths"
         ]
       },
       "outputSchema": {
@@ -15420,7 +15928,7 @@
         ]
       }
     },
-    "open_new_assets_for_add": {
+    "inspect_animation_poses": {
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -15429,11 +15937,21 @@
             "items": {
               "type": "string"
             },
-            "description": "已存在但尚未纳入 Perforce 的自有资产包 *"
+            "description": "动画序列路径 *"
+          },
+          "mesh_path": {
+            "type": "string",
+            "description": "明确预览网格 空字符串使用动画骨架 *"
+          },
+          "sample_count": {
+            "type": "integer",
+            "description": "均匀采样数 二至一百零一 零表示所有帧 *",
+            "default": 13
           }
         },
         "required": [
-          "asset_paths"
+          "asset_paths",
+          "mesh_path"
         ]
       },
       "outputSchema": {
@@ -15493,7 +16011,7 @@
           },
           "action": {
             "type": "string",
-            "description": "initialize inspect solve save audit review accept adopt *",
+            "description": "initialize inspect solve save_draft save audit review accept adopt *",
             "default": "inspect"
           },
           "python_executable": {
@@ -15805,171 +16323,6 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
-    }
-  },
-  "BBBMonsterGoreToolset": {
-    "import_special_infected_gore": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          },
-          "phase": {
-            "type": "string"
-          },
-          "part_ids": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            },
-            "default": []
-          }
-        },
-        "required": [
-          "definition_path",
-          "phase"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_monster_presentation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "definition_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "save_monster_presentation": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "definition_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "import_monster_hit_profile": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          },
-          "region": {
-            "type": "integer"
-          },
-          "source_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "definition_path",
-          "region",
-          "source_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "configure_monster_wound_materials": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "definition_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
-      }
-    },
-    "inspect_monster_gore_assets": {
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "definition_path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "definition_path"
-        ]
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "returnValue": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "returnValue"
-        ]
       }
     }
   },

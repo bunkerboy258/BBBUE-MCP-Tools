@@ -11,6 +11,7 @@ import time
 import types
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 sys.dont_write_bytecode = True
@@ -96,6 +97,41 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(state["host"]["process_id"])
             self.assertEqual(len(client._post("tools/list", {})["result"]["tools"]), 6)
         self.assertEqual(service_health(self.url)["protocol"], 6)
+
+    def test_get_mcp_declines_sse_without_ending_session(self):
+        """/** @return GET 入口返回 405 不把缺少 SSE 当成会话丢失 */"""
+        for target in (self.url, self.url.replace("/mcp", "/projects/" + project_key(self.project) + "/mcp")):
+            with self.assertRaises(HTTPError) as raised:
+                urlopen(Request(target, method="GET"), timeout=5)
+            error = raised.exception
+            try:
+                self.assertEqual(error.code, 405)
+                self.assertIn("POST", error.headers["Allow"])
+                self.assertIn("DELETE", error.headers["Allow"])
+            finally:
+                error.close()
+
+    def test_local_event_feed_records_calls_without_arguments(self):
+        """/** @return 工具事件只暴露任务与状态并按项目隔离 */"""
+        self.attach(101)
+        with McpSession(self.url, 5, task="查找工具") as client:
+            client.find_tools("test")
+        event_url = "http://127.0.0.1:" + str(self.port) + "/events?after=0&limit=20"
+        with urlopen(event_url, timeout=3) as result:
+            feed = json.load(result)
+        calls = [row for row in feed["events"] if row["tool"] == "find_tools"]
+        self.assertEqual([row["kind"] for row in calls], ["start", "complete"])
+        self.assertTrue(all(row["source"] == "ai" and row["task"] == "查找工具" for row in calls))
+        self.assertTrue(all(row["project"] == self.service.default for row in calls))
+        self.assertNotIn("query", json.dumps(feed))
+        scoped = "http://127.0.0.1:" + str(self.port) + "/projects/" + self.service.default + "/events?after=0"
+        with urlopen(scoped, timeout=3) as result:
+            scoped_feed = json.load(result)
+        self.assertTrue(all(row["project"] == self.service.default for row in scoped_feed["events"]))
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(Request(event_url, headers={"Origin": "https://dashboard.example"}), timeout=3)
+        self.assertEqual(denied.exception.code, 403)
+        denied.exception.close()
 
     def test_operator_registration_and_panel_grant_survive_transport_close(self):
         """/** @return 初始化登记与面板授予在短连接之间保持 */"""
