@@ -142,6 +142,7 @@ TOOL_POLICIES = {
     'monster_gore.configure_monster_wound_materials': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['definition_path']}, 'completion': 'verified_save'},
     'monster_gore.inspect_monster_gore_assets': {'access': 'read', 'world': 'any'},
     'animation_graph.create_aim_offset_from_template': {'scope': {'fields': ['asset_path']}},
+    'animation_graph.create_aim_offset_9way': {'scope': {'fields': ['asset_path']}},
     'animation_graph.configure_aim_offset_layer': {'scope': {'fields': ['blueprint_path']}},
     'animation_graph.override_aim_offset_layer': {'scope': {'fields': ['blueprint_path']}},
     'animation_finish.configure_speed_blend': {'scope': {'fields': ['asset_path']}},

@@ -111,6 +111,59 @@ def set_skeleton_sockets(skeleton_path, sockets_json):
     }, ensure_ascii=False)
 
 
+def _resample_high_fps_sequence_to_30fps(seq):
+    model = seq.data_model_interface
+    fr = model.get_frame_rate()
+    fps = float(fr.numerator) / float(fr.denominator) if fr.denominator else 30.0
+    if fps <= 35.0:
+        return False
+    num_frames = int(model.get_number_of_frames())
+    if num_frames <= 1:
+        return False
+    play_len = float(model.get_play_length())
+    target_frames = max(1, int(round(play_len * 30.0)))
+    names = [str(n) for n in model.get_bone_track_names()]
+    sampled = []
+    for name in names:
+        keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(seq, name)
+        if len(keys) != num_frames + 1:
+            raise RuntimeError(f"高帧率重采样帧数不匹配: {name} ({len(keys)} != {num_frames + 1})")
+        positions, rotations, scales = [], [], []
+        for k in range(target_frames + 1):
+            u = k * (float(num_frames) / float(target_frames))
+            i0 = int(math.floor(u))
+            i1 = min(num_frames, i0 + 1)
+            alpha = u - i0
+            if alpha <= 1e-6 or i0 == i1:
+                tr = keys[i0]
+                positions.append(tr.translation)
+                rotations.append(tr.rotation)
+                scales.append(tr.scale3d)
+            else:
+                t0, t1 = keys[i0], keys[i1]
+                p0, p1 = t0.translation, t1.translation
+                s0, s1 = t0.scale3d, t1.scale3d
+                positions.append(unreal.Vector(p0.x + (p1.x - p0.x) * alpha, p0.y + (p1.y - p0.y) * alpha, p0.z + (p1.z - p0.z) * alpha))
+                rotations.append(unreal.Quat.slerp(t0.rotation, t1.rotation, alpha))
+                scales.append(unreal.Vector(s0.x + (s1.x - s0.x) * alpha, s0.y + (s1.y - s0.y) * alpha, s0.z + (s1.z - s0.z) * alpha))
+        sampled.append((name, positions, rotations, scales))
+
+    seq.modify()
+    controller = seq.controller
+    controller.open_bracket("重采样高帧率源动画至30fps以避免IK重定向截断", False)
+    try:
+        controller.set_frame_rate(unreal.FrameRate(30, 1), False)
+        controller.set_number_of_frames(unreal.FrameNumber(target_frames), False)
+        controller.remove_all_bone_tracks(False)
+        for bone_name, positions, rotations, scales in sampled:
+            controller.add_bone_curve(unreal.Name(bone_name), False)
+            if not controller.set_bone_track_keys(unreal.Name(bone_name), positions, rotations, scales, False):
+                raise RuntimeError("重采样骨骼轨道写入失败: " + bone_name)
+    finally:
+        controller.close_bracket(False)
+    return True
+
+
 def _extract_baked_tracks(baked):
     model = baked.data_model_interface
     names = [str(n) for n in model.get_bone_track_names()]
@@ -170,6 +223,9 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
         return json.dumps({"migrated": 0, "skipped": len(skipped), "items": []}, ensure_ascii=False)
 
     require_asset_write(targets, [])
+
+    for t in targets:
+        _resample_high_fps_sequence_to_30fps(t)
 
     temp_root = "/Game/_Project/Test/Animation/SkelMigTmp"
     temp_folder = temp_root + "/" + uuid.uuid4().hex

@@ -194,6 +194,48 @@ class BBBAnimationGraphToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def create_aim_offset_9way(asset_path: str, sequence_paths: list[str]) -> str:
+        """
+        /**
+         * 从九向同骨架 Mesh Space 序列创建原生二维 AimOffset（Yaw/Pitch [-90, 90]）
+         * @param asset_path\t不存在的自有目标路径
+         * @param sequence_paths\t九向序列：LD, CD, RD, LC, CC, RC, LU, CU, RU
+         * @return 保存路径与实际样本回读
+         */
+        """
+        if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
+            raise RuntimeError("PIE 期间禁止创建 AimOffset")
+        if not asset_path.startswith("/Game/_Project/") or unreal.EditorAssetLibrary.does_asset_exist(asset_path):
+            raise RuntimeError("AO 目标必须是不存在的自有资产")
+        if len(sequence_paths) != 9:
+            raise RuntimeError("九向 AO 必须提供 9 个序列：LD, CD, RD, LC, CC, RC, LU, CU, RU")
+        sequences = [unreal.load_asset(path) for path in sequence_paths]
+        if any(not isinstance(value, unreal.AnimSequence) for value in sequences):
+            raise RuntimeError("AO 样本必须是动画序列")
+        skeleton = sequences[0].get_editor_property("skeleton")
+        if any(value.get_editor_property("skeleton") != skeleton
+               or value.get_editor_property("additive_anim_type") != unreal.AdditiveAnimationType.AAT_ROTATION_OFFSET_MESH_SPACE
+               for value in sequences):
+            raise RuntimeError("AO 样本需要同骨架 Mesh Space 加法设置")
+        library = getattr(unreal, "BBBAnimationGraphEditorLibrary", None)
+        if library is None or not hasattr(library, "configure_aim_offset9_way"):
+            raise RuntimeError("请先编译九向 AimOffset 构图能力")
+        require_asset_write([], destinations=[asset_path])
+        factory = unreal.AimOffsetBlendSpaceFactoryNew()
+        factory.set_editor_property("target_skeleton", skeleton)
+        directory, name = asset_path.rsplit("/", 1)
+        asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, directory, unreal.AimOffsetBlendSpace, factory)
+        if not library.configure_aim_offset9_way(asset, sequences):
+            raise RuntimeError("九向 AO 配置失败 尚未保存")
+        if not unreal.EditorAssetLibrary.save_loaded_asset(asset, False):
+            raise RuntimeError("九向 AO 保存失败")
+        samples = asset.get_editor_property("sample_data")
+        actual = [value.get_editor_property("animation").get_path_name() for value in samples]
+        return json.dumps({"asset": asset.get_path_name(), "samples": actual,
+                           "skeleton": skeleton.get_path_name(), "saved": True}, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def configure_aim_offset_layer(blueprint_path: str, layer_name: str, angle_variable: str,
                                    offset_paths: list[str], crouch_path: list[str], control_guid: str,
                                    old_getter: str, new_getter: str, old_variable: str,
