@@ -7,8 +7,8 @@ import unreal
 from BBBAssetWritePolicy import require_write_access
 
 
-def reimport(asset_path, source_file, import_uniform_scale, lod_source_files):
-    """/** @param asset_path\t目标资产 @param source_file\t基础网格 @param import_uniform_scale\t导入缩放 @param lod_source_files\t附加档位 @return 原位保存与回读结果 */"""
+def reimport(asset_path, source_file, import_uniform_scale, lod_source_files, target_skeleton_path=""):
+    """/** @param asset_path\t目标资产 @param source_file\t基础网格 @param import_uniform_scale\t导入缩放 @param lod_source_files\t附加档位 @param target_skeleton_path\t可选新目标骨架路径 @return 原位保存与回读结果 */"""
     if not math.isfinite(import_uniform_scale) or import_uniform_scale <= 0.0:
         raise RuntimeError("导入缩放必须为有限正数")
     if not os.path.isabs(source_file) or not os.path.isfile(source_file):
@@ -29,10 +29,17 @@ def reimport(asset_path, source_file, import_uniform_scale, lod_source_files):
     if any(item.get_path_name() == package for item in dirty):
         raise RuntimeError("目标存在未保存修改 拒绝覆盖: " + package)
     require_write_access(mesh)
-    skeleton = mesh.skeleton
+    original_skeleton = mesh.skeleton
     physics_asset = mesh.physics_asset
-    if skeleton is None:
+    if original_skeleton is None:
         raise RuntimeError("目标没有骨架")
+    if target_skeleton_path:
+        skeleton = unreal.load_asset(target_skeleton_path)
+        if not isinstance(skeleton, unreal.Skeleton):
+            raise RuntimeError("目标骨架无效: " + str(target_skeleton_path))
+    else:
+        skeleton = original_skeleton
+    switching_skeleton = skeleton != original_skeleton
     bone_names = list(skeleton.get_reference_pose().get_bone_names())
     morph_names = {str(name) for name in mesh.get_all_morph_target_names()}
     original_materials = {
@@ -71,6 +78,9 @@ def reimport(asset_path, source_file, import_uniform_scale, lod_source_files):
     import_data.set_editor_property("import_morph_targets", True)
     import_data.scripted_add_filename(os.path.realpath(source_file), 0, "")
     mesh.set_editor_property("asset_import_data", import_data)
+    if switching_skeleton:
+        if not unreal.BBBAssetRepairEditorLibrary.set_skeletal_mesh_skeleton(mesh, skeleton):
+            raise RuntimeError("原生 SetSkeleton 切换网格骨架失败: " + package)
     cvar = "Interchange.FeatureFlags.Import.FBX"
     previous_interchange = unreal.SystemLibrary.get_console_variable_bool_value(cvar)
     try:
@@ -81,8 +91,10 @@ def reimport(asset_path, source_file, import_uniform_scale, lod_source_files):
             unreal.log_error("[BBBSkeletalReimport] 导入未返回唯一原位目标: " + package)
             raise RuntimeError("骨骼网格原位导入失败 请检查目标状态")
         result = imported[0]
-        if result.physics_asset != physics_asset:
-            result.physics_asset = physics_asset
+        if switching_skeleton and result.skeleton != skeleton:
+            unreal.BBBAssetRepairEditorLibrary.set_skeletal_mesh_skeleton(result, skeleton)
+        if not switching_skeleton and result.physics_asset != physics_asset:
+            result.set_editor_property("physics_asset", physics_asset)
         subsystem = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
         for index, path in enumerate(lod_files, start=1):
             if subsystem.import_lod(result, index, os.path.realpath(path)) != index:

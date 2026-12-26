@@ -43,6 +43,7 @@ TOOL_DOMAINS = {
     "BBBHitReactionToolset": "hit",
     "BBBMonsterGoreToolset": "monster_gore",
     "BBBSkeletalMeshImportToolset": "skeletal_import",
+    "BBBSkeletonMigrationToolset": "skeleton_migration",
     "BBBRetargetAssetAuditToolset": "retarget",
     "AssetToolset": "asset",
     "ObjectToolset": "object",
@@ -82,7 +83,7 @@ HELPER_MODULES = (
     "BBBAnimationPoseBaking",
     "BBBTraversalAnimationBaking",
     "BBBSoundAssetAudit", "BBBRecoilAnimationTools", "BBBDisplayAssetCaptureTools", "BBBBlueprintMigration",
-    "BBBExternalPackageImport",
+    "BBBExternalPackageImport", "BBBSkeletonMigration",
 )
 SCRIPTS_ROOT = Path(__file__).resolve().parent
 

@@ -2,8 +2,8 @@
 
 工具已加入 `BBBMcpCapabilities.TOOLSET_ROUTES` 新宿主启动时自动注册。
 
-通过 `BBBSkeletalMeshImportToolset.reimport_skeletal_mesh(asset_path, source_file, import_uniform_scale=1.0, lod_source_files=[])`
-将存在的绝对路径 FBX 原位导入已有 SkeletalMesh 并保存唯一目标。
+通过 `BBBSkeletalMeshImportToolset.reimport_skeletal_mesh(asset_path, source_file, import_uniform_scale=1.0, lod_source_files=[], target_skeleton_path="")`
+将存在的绝对路径 FBX 原位导入已有 SkeletalMesh 并保存唯一目标。传入非空 `target_skeleton_path` 时原位切换目标骨架（清空不兼容的旧物理资产并按同名材质槽还原材质）。
 
 工具拒绝 PIE 写入、未保存目标以及 Perforce 冲突或他人占用。
 受控资产须预先签出，未受控资产按公共写入策略报警。
