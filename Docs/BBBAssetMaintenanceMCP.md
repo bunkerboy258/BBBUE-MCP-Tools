@@ -239,3 +239,5 @@ UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把�
 - assets.delete_metadata_only_package 处理外部包时还需核对所属地图已不存在。assets.delete_unreferenced_project_assets 接受明确的自有地图和资产组，逐项提供 expected_sha256，预检确认无组外引用并切离待删地图后再执行。
 
 资源包迁移中断后，可用 import_asset_pack_archive(finalize_only=True) 预检并收尾。保留原 ZIP 直到完成。工具核对旧根外引用、源文件与 ZIP 的 CRC、同类型目标及重定向目标，才会原生清理重复源包。
+
+第三方整包删除可使用 delete_unreferenced_uncontrolled_assets，最多 1024 个同源包。传入每个包的 SHA256，工具核对组外硬软及管理引用、文件权限与源控状态，预检后按组调用原生删除。地图须先切离。

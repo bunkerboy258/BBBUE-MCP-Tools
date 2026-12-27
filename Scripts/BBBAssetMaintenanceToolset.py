@@ -215,7 +215,7 @@ MCP_INPUTS = {
                 'additionalProperties': False,
             },
             'minItems': 1,
-            'maxItems': 32,
+            'maxItems': 1024,
         },
     },
 }
@@ -3342,7 +3342,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
     def delete_unreferenced_uncontrolled_assets(expected_files_json: str, dry_run: bool = True) -> str:
         """
         /**
-         * 原生删除明确排除版本控制的第三方无引用资产 不生成兼容包
+         * 原生删除明确排除版本控制的第三方资产组 不生成兼容包
          * @param expected_files_json	含 package 和 sha256 的精确清单
          * @param dry_run	默认仅预检
          * @return 原生删除结果与物理文件清除状态
@@ -3351,8 +3351,8 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         import stat
 
         requests = json.loads(expected_files_json)
-        if not isinstance(requests, list) or not requests or len(requests) > 32:
-            raise RuntimeError("必须提供 1 至 32 个精确资产")
+        if not isinstance(requests, list) or not requests or len(requests) > 1024:
+            raise RuntimeError("必须提供 1 至 1024 个精确资产")
         if _move_dirty_packages([row["package"] for row in requests]) or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
             raise RuntimeError("脏包或 PIE 期间拒绝删除")
         if len({row["package"] for row in requests}) != len(requests):
@@ -3360,15 +3360,29 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
         registry = _move_registry()
         files = []
+        group = {_move_path(row["package"]) for row in requests}
+        roots = {"/".join(path.split("/")[:5]) for path in group}
+        if len(roots) != 1 or any(len(path.split("/")) < 6 for path in group):
+            raise RuntimeError("删除组必须属于同一第三方资源包")
+        management = unreal.AssetRegistryDependencyOptions(
+            include_game_package_references=False, include_editor_only_package_references=False,
+            include_hard_package_references=False, include_soft_package_references=False,
+            include_hard_management_references=True, include_soft_management_references=True,
+            include_searchable_names=False)
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        if world and world.get_outermost().get_name() in group:
+            raise RuntimeError("请先切换离开待删除地图")
         for row in requests:
             package = _move_path(row["package"])
             if not package.startswith("/Game/_ThirdParty/"):
                 raise RuntimeError("仅允许排除版本控制的第三方包")
-            filename = _move_filename(package)
+            filename = _move_existing_filename(package)
             if not os.path.isfile(filename) or os.stat(filename).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
                 raise RuntimeError("目标缺失或磁盘只读")
-            if _move_referencers(registry, package):
-                raise RuntimeError("仍有引用者 拒绝删除: " + package)
+            refs = set(_move_referencers(registry, package))
+            refs.update(str(ref) for ref in registry.get_referencers(package, management) or [])
+            if refs - group:
+                raise RuntimeError("仍有组外引用者 拒绝删除: " + package + " " + str(sorted(refs - group)))
             if unreal.SourceControl.is_enabled():
                 states = unreal.SourceControl.query_file_states([filename], silent=True, use_source_control_state_cache=False)
                 if len(states) != 1 or states[0].is_source_controlled or states[0].is_added or states[0].is_checked_out_other:
@@ -3382,15 +3396,19 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
         if dry_run:
             return json.dumps({"dry_run": True, "files": files}, ensure_ascii=False)
 
+        assets = []
         for row in files:
             object_path = row["package"] + "." + row["package"].rsplit("/", 1)[-1]
             asset = unreal.load_object(None, object_path, follow_redirectors=False)
             if asset is None or asset.get_path_name() != object_path:
                 raise RuntimeError("无法加载真实主资产")
-            row["native_deleted"] = unreal.BBBAssetRepairEditorLibrary.delete_asset_packages([asset])
+            assets.append(asset)
+        deleted = unreal.BBBAssetRepairEditorLibrary.delete_asset_packages(assets)
+        for row in files:
+            row["native_deleted"] = deleted
             row["physical_file_absent"] = not os.path.exists(row["file"])
             if not row["native_deleted"] or not row["physical_file_absent"]:
-                unreal.log_error("[BBBUncontrolledDelete]原生删除或磁盘核验失败 " + object_path)
+                unreal.log_error("[BBBUncontrolledDelete]原生删除或磁盘核验失败 " + row["package"])
                 return json.dumps({"success": False, "files": files}, ensure_ascii=False)
         unreal.log("[BBBUncontrolledDelete]清除 {} 个第三方无引用包".format(len(files)))
         return json.dumps({"success": True, "files": files}, ensure_ascii=False)
