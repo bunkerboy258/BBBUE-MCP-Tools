@@ -237,3 +237,5 @@ UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把�
 - assets.review_missing_soft_paths(package_path, optional_paths=[], dry_run=True) 逐包核对持有对象。执行时显式传入已确认失效的可选完整对象路径。仅在组件匹配时恢复本地关联，禁止把仍需恢复的资源作为可选项清空。
 - assets.move_partitioned_world 的 resolve_empty_layer_duplicate 默认关闭。仅当两个数据层容器均为空、无关联且可确认唯一保留对象时才允许启用。迁移后复核已注册 Actor GUID、HLOD 和外部对象。
 - assets.delete_metadata_only_package 处理外部包时还需核对所属地图已不存在。assets.delete_unreferenced_project_assets 接受明确的自有地图和资产组，逐项提供 expected_sha256，预检确认无组外引用并切离待删地图后再执行。
+
+资源包迁移中断后，可用 import_asset_pack_archive(finalize_only=True) 预检并收尾。保留原 ZIP 直到完成。工具核对旧根外引用、源文件与 ZIP 的 CRC、同类型目标及重定向目标，才会原生清理重复源包。

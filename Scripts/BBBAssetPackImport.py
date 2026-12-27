@@ -6,7 +6,7 @@ import zipfile
 import unreal
 
 
-def finalize_import(source_package_root, destination_root, dry_run):
+def finalize_import(source_package_root, destination_root, dry_run, archive_path=None, archive_content_root=None):
     """
     /**
      * 核验目标引用并清理已经迁移的无引用跳转 不重复迁移主资产
@@ -26,9 +26,38 @@ def finalize_import(source_package_root, destination_root, dry_run):
         if any(str(value).startswith(source_package_root + "/") for value in registry.get_dependencies(str(data.package_name), options)):
             raise RuntimeError("目标资产仍引用源目录")
     redirectors = []
+    source_records = list(registry.get_assets_by_path(source_package_root, recursive=True))
+    source_packages = {str(data.package_name) for data in source_records}
+    duplicates = []
+    if any(str(data.asset_class_path.asset_name) != "ObjectRedirector" for data in source_records):
+        if not archive_path or not archive_content_root:
+            raise RuntimeError("重复源包需要原始压缩包核验")
+        from BBBAssetMaintenanceToolset import _move_referencers
+        content = pathlib.Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir())).resolve()
+        with zipfile.ZipFile(archive_path) as archive:
+            for data in source_records:
+                package = str(data.package_name)
+                if set(_move_referencers(registry, package)) - source_packages:
+                    raise RuntimeError("源包仍有组外引用: " + package)
+                if str(data.asset_class_path.asset_name) == "ObjectRedirector":
+                    continue
+                target = destination_root + package[len(source_package_root):]
+                matching = list(registry.get_assets_by_package_name(target))
+                if len(matching) != 1 or str(matching[0].asset_class_path.asset_name) != str(data.asset_class_path.asset_name):
+                    raise RuntimeError("缺少同类型目标: " + package)
+                filename = content.joinpath(*package.split("/")[2:]).with_suffix(".uasset")
+                if not filename.exists():
+                    raise RuntimeError("源文件不存在: " + package)
+                import zlib
+                info = archive.getinfo(archive_content_root.strip("/") + package[len(source_package_root):] + ".uasset")
+                if filename.stat().st_size != info.file_size or zlib.crc32(filename.read_bytes()) != info.CRC:
+                    raise RuntimeError("源文件与原始压缩包不一致: " + package)
+                duplicates.append(package)
     for data in registry.get_assets_by_path(source_package_root, recursive=True):
         package = str(data.package_name)
-        if str(data.asset_class_path.asset_name) != "ObjectRedirector" or registry.get_referencers(package, options):
+        if package in duplicates:
+            continue
+        if str(data.asset_class_path.asset_name) != "ObjectRedirector" or set(map(str, registry.get_referencers(package, options))) - source_packages:
             raise RuntimeError("迁移源存在主资产或引用 拒绝清理: " + package)
         obj = unreal.load_object(None, package + "." + str(data.asset_name), follow_redirectors=False)
         if obj is None or obj.get_class().get_name() != "ObjectRedirector":
@@ -37,9 +66,16 @@ def finalize_import(source_package_root, destination_root, dry_run):
         if resolved is None or not resolved.get_path_name().startswith(destination_root + "/"):
             raise RuntimeError("跳转目标不在迁移目录")
         redirectors.append(obj)
-    report = {"dry_run": dry_run, "asset_count": len(targets), "redirector_count": len(redirectors)}
+    report = {"dry_run": dry_run, "asset_count": len(targets), "redirector_count": len(redirectors), "duplicate_count": len(duplicates)}
     if dry_run:
         return report
+    if duplicates:
+        objects = [unreal.load_object(None, package + "." + package.rsplit("/", 1)[-1], follow_redirectors=False)
+                   for package in duplicates]
+        if any(obj is None or obj.get_path_name().split(".")[0] != package for obj, package in zip(objects, duplicates)):
+            raise RuntimeError("源重复包加载身份不符")
+        if not unreal.BBBAssetRepairEditorLibrary.delete_asset_packages(objects):
+            raise RuntimeError("重复源包原生删除失败")
     if redirectors:
         unreal.BBBAssetRepairEditorLibrary.delete_redirector_packages(redirectors)
     registry.scan_paths_synchronous([source_package_root], force_rescan=True)
@@ -87,7 +123,7 @@ def import_archive(archive_path, archive_content_root, source_package_root, dest
     if dirty or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
         raise RuntimeError("脏包或 PIE 期间拒绝导入")
     if finalize_only:
-        return json.dumps(finalize_import(source_package_root, destination_root, dry_run), ensure_ascii=False)
+        return json.dumps(finalize_import(source_package_root, destination_root, dry_run, archive_path, archive_content_root), ensure_ascii=False)
     if source.exists() or destination.exists():
         raise RuntimeError("源挂载目录或目标目录已经存在 拒绝覆盖")
     if registry.get_assets_by_path(source_package_root, recursive=True) or registry.get_assets_by_path(destination_root, recursive=True):
@@ -162,7 +198,7 @@ def import_archive(archive_path, archive_content_root, source_package_root, dest
             stale[package] = old
     if stale:
         raise RuntimeError("导入后仍存在旧根引用: " + json.dumps(stale))
-    finalize_import(source_package_root, destination_root, False)
+    finalize_import(source_package_root, destination_root, False, archive_path, archive_content_root)
     report.update({"success": True, "asset_count": len(assets), "alias_count": len(aliases), "old_root_removed": True,
                    "assets": [asset.get_path_name().split(".", 1)[0] for _, asset in assets]})
     unreal.log("[BBBAssetPackImport]完成 {} 个资产 无旧根引用".format(len(assets)))
