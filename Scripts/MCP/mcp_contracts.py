@@ -163,6 +163,7 @@ TOOL_POLICIES = {
     'editor.configure_hand_pose_layer': {'scope': {'fields': ['main_path', 'base_path', 'interface_path', 'child_layer_paths']}, 'completion': 'verified_save'},
     'editor.configure_right_hand_grip_rotation': {'scope': {'fields': ['base_path', 'child_layer_paths', 'main_path']}, 'completion': 'verified_save'},
     'editor.sample_hand_handling_surface': {'access': 'read'},
+    'editor.apply_skeletal_mesh_weights': {'scope': {'fields': ['mesh_path']}, 'world': 'editor', 'completion': 'verified_save'},
     'editor.reparent_skeletal_mesh_socket': {'scope': {'fields': ['mesh_path']}, 'world': 'editor', 'completion': 'verified_save'},
     'editor.set_pie_player_view': {'world': 'pie'},
     'assets.restore_missing_animation_notify_classes': {'scope': {'fields': ['asset_paths']}},

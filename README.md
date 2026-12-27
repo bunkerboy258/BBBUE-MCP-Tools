@@ -292,3 +292,5 @@ UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把�
 分区关卡维护请先读 Docs/BBBAssetMaintenanceMCP.md。可用 assets.check_editor_map 打开并检查指定地图，用 assets.inspect_map_meshes 对照外部包与当前组件。删除地图、核对缺失软引用与处理空数据层重复均须先预检。媒体 UI 材质创建须显式传 uv_offset 和 uv_scale，完整画面使用 [0, 0] 和 [1, 1]。
 
 资源包导入支持 copy_staged 复制已解压的原始包树。通过引擎 Advanced Copy 包头重写组内引用，核对目标类型与旧根引用，不覆盖已有目标。完成后使用 finalize_only 核对 ZIP CRC、组外引用及同类型目标，再分批原生清理暂存包。UE 5.9 的 Shadow Unit 资源已回读 1867 个目标，项目依赖缺失为零，暂存根已清理，脏包为零。资源原有的七个失效纹理路径已映射到包内对应纹理。
+
+`editor.apply_skeletal_mesh_weights` 使用原生修改器预检单级网格的局部权重，保存前核对全部源顶点。UE 5.9 实际保存后回读了 27,573 个源顶点，878 个与清单一致，其余 26,695 个保持原值，网格参考姿势、材质、三角形及关联骨架未变。示例资产原有的网格与骨架父链不兼容仍会触发资产检查错误，权重回读不代表骨架兼容性验收通过。使用方式见 [通用编辑器工具](Docs/BBBGenericEditorMCP.md)。

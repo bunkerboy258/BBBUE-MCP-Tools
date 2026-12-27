@@ -513,3 +513,11 @@ PCGToolset 的 graph node fromNode toNode 与 pCGVolume 用于确定实际编辑
 ## 声音提示图表
 
 `editor.configure_sound_cue` 使用 UE 5.9 的 `SoundCueEditorSubsystem` 创建或原位更新单波形及距离淡化 Cue。传入正式目标 `asset_path`、依序排列的 `wave_paths`、`attenuation_path` 和 `fade_distances`。距离以厘米为单位，每个波形依次对应淡入起止和淡出起止四个值。相邻层使用相同的交叠区间，单波形提供空数组。保存前核对根节点、输入顺序、淡化值和衰减引用。
+
+## 骨骼网格局部权重
+
+`editor.apply_skeletal_mesh_weights` 只处理单级骨骼网格的 LOD0 默认蒙皮。传入直接指向网格的 Game 包路径 `mesh_path` 和项目 `Saved/temp/<任务名>/` 下 JSON 文件的绝对路径 `weights_file`。先使用 `editor.inspect_skeletal_mesh_skinning` 读取源数据。
+
+清单中的 `mesh`、`skeleton` 和 `vertexCount` 使用读取结果原值。`bones` 按实际参考骨架顺序列出全部骨名。`vertices` 仅列出要修改的源顶点，每项包含 `id`、`before` 和 `after`。编号使用 MeshDescription 源顶点编号，不能使用拆分后的渲染顶点编号。前后权重均为骨名到正整数的完整映射，每项以 `round(weight * 65535)` 量化，每个顶点总和必须等于 65535，目标最多十二根影响骨骼。
+
+默认 `dry_run=true` 在独立修改器中核对旧值和预写结果。确认范围后显式传入 `dry_run=false` 才会提交，提交后按清单和原值校验全部顶点，通过后仅保存目标网格。再用只读检查核对骨架、参考姿势和权重。清单的旧值失效后必须重新读取。

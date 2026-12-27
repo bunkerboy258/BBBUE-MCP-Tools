@@ -5363,6 +5363,136 @@ return saturate(edge*3)*smoothstep(0.18,0.7,n)*0.8;
 
     @mcp_tool
     @staticmethod
+    def apply_skeletal_mesh_weights(mesh_path: str, weights_file: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * 按源顶点编号替换单级骨骼网格的局部权重 保存前逐点核对整张网格
+         * @param mesh_path		明确的 Game 骨骼网格包路径
+         * @param weights_file	项目 Saved/temp 任务目录中的权重清单绝对路径
+         * @param dry_run		仅在独立修改器内预检 默认不提交
+         * @return 核对的源顶点数 修改范围及保存状态
+         */
+        """
+        from BBBAssetWritePolicy import require_write_access
+
+        if not re.fullmatch(r"/Game/(?:[\w-]+/)*[\w-]+", mesh_path):
+            raise RuntimeError("需要明确的 Game 骨骼网格包路径")
+
+        root = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())) / "temp"
+        source = Path(weights_file)
+        if not source.is_absolute() or not source.is_file():
+            raise RuntimeError("需要已有权重清单的绝对路径")
+
+        source = source.resolve(strict=True)
+        if source.suffix.lower() != ".json" or root.resolve() not in source.parent.parents:
+            raise RuntimeError("只允许读取项目 Saved/temp 任务目录中的 JSON 权重清单")
+
+        data = json.loads(source.read_text(encoding="utf-8"))
+        mesh = unreal.load_asset(mesh_path)
+        if not isinstance(mesh, unreal.SkeletalMesh) or mesh.get_outermost().get_path_name() != mesh_path:
+            raise RuntimeError("目标必须是直接引用的骨骼网格")
+
+        if mesh.get_outermost() in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages():
+            raise RuntimeError("目标网格有未保存修改")
+
+        if unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem).get_lod_count(mesh) != 1:
+            raise RuntimeError("局部权重写回仅支持单级网格")
+
+        skeleton = mesh.get_editor_property("skeleton")
+        if not skeleton or data["mesh"] != mesh.get_path_name() or data["skeleton"] != skeleton.get_path_name():
+            raise RuntimeError("网格或关联骨架与权重清单不符")
+
+        def load_weights():
+            """/** @return 核对实际骨骼顺序和源顶点数量后的独立修改器 */"""
+            modifier = unreal.SkinWeightModifier()
+            if not modifier.set_skeletal_mesh(mesh):
+                raise RuntimeError("读取源权重失败")
+
+            if [str(name) for name in modifier.get_all_bone_names()] != data["bones"]:
+                raise RuntimeError("实际骨骼与清单顺序不符")
+
+            if modifier.get_num_vertices() != data["vertexCount"]:
+                raise RuntimeError("源顶点数量与清单不符")
+
+            return modifier
+
+        def read_vertex(modifier, index):
+            """/** @return 指定源顶点的原生十六位整数权重 */"""
+            return {
+                str(name): round(weight * 65535)
+                for name, weight in modifier.get_vertex_weights(index).items()
+            }
+
+        edits = data["vertices"]
+        if not isinstance(edits, list) or not edits:
+            raise RuntimeError("权重清单缺少待修改顶点")
+
+        original = load_weights()
+        count = original.get_num_vertices()
+        expected = [read_vertex(original, index) for index in range(count)]
+        if any(sum(row.values()) != 65535 for row in expected):
+            raise RuntimeError("原网格存在未归一化权重 拒绝隐式修改")
+
+        staged = load_weights()
+        bones = set(data["bones"])
+        selected = set()
+        for edit in edits:
+            index = edit["id"]
+            if type(index) is not int or not 0 <= index < count or index in selected:
+                raise RuntimeError("源顶点编号越界或重复 " + str(index))
+
+            selected.add(index)
+            after = edit["after"]
+            if edit["before"] != expected[index] or after == expected[index]:
+                raise RuntimeError("原权重已变化或无有效修改 " + str(index))
+
+            if not isinstance(after, dict) or not 1 <= len(after) <= 12 or not bones.issuperset(after):
+                raise RuntimeError("目标影响骨骼无效 " + str(index))
+
+            if any(type(value) is not int or value <= 0 for value in after.values()) or sum(after.values()) != 65535:
+                raise RuntimeError("目标权重必须为正整数且总和为 65535 " + str(index))
+
+            weights = {unreal.Name(name): value / 65535.0 for name, value in after.items()}
+            if not staged.set_vertex_weights(index, weights, True) or read_vertex(staged, index) != after:
+                raise RuntimeError("预写权重回读失败 " + str(index))
+
+            expected[index] = after
+
+        result = {
+            "mesh": mesh_path,
+            "vertexCount": count,
+            "selected": len(selected),
+            "untouched": count - len(selected),
+            "saved": False,
+        }
+        if dry_run:
+            return json.dumps(result)
+
+        require_write_access(mesh)
+        if not staged.commit_weights_to_skeletal_mesh():
+            raise RuntimeError("源权重提交失败")
+
+        try:
+            current = load_weights()
+            if mesh.get_editor_property("skeleton") != skeleton:
+                raise RuntimeError("关联骨架发生变化")
+
+            for index, row in enumerate(expected):
+                if read_vertex(current, index) != row:
+                    raise RuntimeError("提交后权重不符 拒绝保存源顶点 " + str(index))
+
+            if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
+                raise RuntimeError("网格保存失败")
+        except Exception:
+            if not original.commit_weights_to_skeletal_mesh():
+                unreal.log_error("原权重恢复失败 请重新加载网格 " + mesh_path)
+            raise
+
+        result["saved"] = True
+        return json.dumps(result)
+
+    @mcp_tool
+    @staticmethod
     def reparent_skeletal_mesh_socket(mesh_path: str, socket_name: str, parent_bone_name: str, dry_run: bool = True) -> str:
         """
         /**
