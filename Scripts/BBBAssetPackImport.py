@@ -2,8 +2,49 @@ import json
 import pathlib
 import re
 import zipfile
+import zlib
 
 import unreal
+
+
+def copy_staged_assets(source_package_root, destination_root, dry_run):
+    """使用引擎包头复制完整暂存树并重写组内引用。"""
+    if not re.fullmatch(r"/Game/\w+", source_package_root) or not re.fullmatch(r"/Game/_ThirdParty/(?:\w+/)*\w+", destination_root):
+        raise RuntimeError("暂存或目标根不合法")
+    dirty = list(unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages())
+    dirty.extend(unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages())
+    if dirty or unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+        raise RuntimeError("存在脏包或 PIE 拒绝复制")
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    registry.scan_paths_synchronous([source_package_root], force_rescan=True)
+    records = list(registry.get_assets_by_path(source_package_root, recursive=True))
+    packages = [str(record.package_name) for record in records]
+    if not packages or len(set(packages)) != len(packages) or any(
+            str(record.asset_class_path.asset_name) == "ObjectRedirector" for record in records):
+        raise RuntimeError("暂存包为空或包含重复包及跳转")
+    if registry.get_assets_by_path(destination_root, recursive=True):
+        raise RuntimeError("目标已存在 拒绝覆盖")
+    result = json.loads(unreal.BBBAssetRepairEditorLibrary.copy_staged_asset_packages(
+        source_package_root, destination_root, packages, dry_run))
+    if not result.get("success"):
+        raise RuntimeError("原生复制失败 保留源和目标现场: " + json.dumps(result))
+    if not dry_run:
+        registry.scan_paths_synchronous([destination_root], force_rescan=True)
+        targets = list(registry.get_assets_by_path(destination_root, recursive=True))
+        target_types = {str(record.package_name): str(record.asset_class_path.asset_name) for record in targets}
+        options = unreal.AssetRegistryDependencyOptions(include_soft_package_references=True, include_hard_package_references=True)
+        errors = []
+        for record in records:
+            package = str(record.package_name)
+            target = destination_root + package[len(source_package_root):]
+            if target_types.get(target) != str(record.asset_class_path.asset_name):
+                errors.append(target)
+            elif any(str(dep).startswith(source_package_root + "/") for dep in registry.get_dependencies(target, options)):
+                errors.append(target)
+        if errors:
+            raise RuntimeError("复制目标类型或引用不一致: " + json.dumps(errors[:20]))
+        result["verified_count"] = len(targets)
+    return json.dumps(result, ensure_ascii=False)
 
 
 def finalize_import(source_package_root, destination_root, dry_run, archive_path=None, archive_content_root=None):
@@ -45,12 +86,16 @@ def finalize_import(source_package_root, destination_root, dry_run, archive_path
                 matching = list(registry.get_assets_by_package_name(target))
                 if len(matching) != 1 or str(matching[0].asset_class_path.asset_name) != str(data.asset_class_path.asset_name):
                     raise RuntimeError("缺少同类型目标: " + package)
-                filename = content.joinpath(*package.split("/")[2:]).with_suffix(".uasset")
-                if not filename.exists():
+                base = content.joinpath(*package.split("/")[2:])
+                filename = next((base.with_suffix(ext) for ext in (".uasset", ".umap") if base.with_suffix(ext).is_file()), None)
+                if filename is None:
                     raise RuntimeError("源文件不存在: " + package)
-                import zlib
-                info = archive.getinfo(archive_content_root.strip("/") + package[len(source_package_root):] + ".uasset")
-                if filename.stat().st_size != info.file_size or zlib.crc32(filename.read_bytes()) != info.CRC:
+                info = archive.getinfo(archive_content_root.strip("/") + package[len(source_package_root):] + filename.suffix)
+                crc = 0
+                with filename.open("rb") as stream:
+                    for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                        crc = zlib.crc32(block, crc)
+                if filename.stat().st_size != info.file_size or crc != info.CRC:
                     raise RuntimeError("源文件与原始压缩包不一致: " + package)
                 duplicates.append(package)
     for data in registry.get_assets_by_path(source_package_root, recursive=True):
@@ -69,13 +114,17 @@ def finalize_import(source_package_root, destination_root, dry_run, archive_path
     report = {"dry_run": dry_run, "asset_count": len(targets), "redirector_count": len(redirectors), "duplicate_count": len(duplicates)}
     if dry_run:
         return report
-    if duplicates:
+    for start in range(0, len(duplicates), 16):
+        batch = duplicates[start:start + 16]
         objects = [unreal.load_object(None, package + "." + package.rsplit("/", 1)[-1], follow_redirectors=False)
-                   for package in duplicates]
-        if any(obj is None or obj.get_path_name().split(".")[0] != package for obj, package in zip(objects, duplicates)):
+                   for package in batch]
+        if any(obj is None or obj.get_path_name().split(".")[0] != package for obj, package in zip(objects, batch)):
             raise RuntimeError("源重复包加载身份不符")
-        if not unreal.BBBAssetRepairEditorLibrary.delete_asset_packages(objects):
+        if not unreal.BBBAssetRepairEditorLibrary.delete_verified_staged_asset_packages(
+                objects, source_package_root, destination_root):
             raise RuntimeError("重复源包原生删除失败")
+        del objects
+        unreal.SystemLibrary.collect_garbage()
     if redirectors:
         unreal.BBBAssetRepairEditorLibrary.delete_redirector_packages(redirectors)
     registry.scan_paths_synchronous([source_package_root], force_rescan=True)

@@ -1247,7 +1247,7 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def import_asset_pack_archive(archive_path: str, archive_content_root: str, source_package_root: str, destination_root: str, dry_run: bool = True, finalize_only: bool = False) -> str:
+    def import_asset_pack_archive(archive_path: str, archive_content_root: str, source_package_root: str, destination_root: str, dry_run: bool = True, finalize_only: bool = False, copy_staged: bool = False) -> str:
         """
         /**
          * 导入独立 ZIP 资源包 原生迁移到第三方目录并清理跳转 拒绝覆盖
@@ -1257,10 +1257,16 @@ class BBBAssetMaintenanceToolset(unreal.ToolsetDefinition):
          * @param destination_root	不存在的第三方目标根
          * @param dry_run	仅检查文件和路径
          * @param finalize_only	迁移中断后只核验目标并清理无引用源跳转 不再解压或移动
+         * @param copy_staged	使用原生包头重写复制已经暂存的资源 不加载整组对象
          * @return 文件清单与原生引用迁移结果
          */
         """
         from BBBAssetPackImport import import_archive
+        if copy_staged:
+            if finalize_only:
+                raise RuntimeError("复制与清理不能同时执行")
+            from BBBAssetPackImport import copy_staged_assets
+            return copy_staged_assets(source_package_root, destination_root, dry_run)
         return import_archive(archive_path, archive_content_root, source_package_root, destination_root, dry_run, finalize_only)
 
     @mcp_tool

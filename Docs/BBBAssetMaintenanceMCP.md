@@ -240,4 +240,6 @@ UE 5.9 管理依赖查询关闭默认游戏包和编辑器包过滤，避免把�
 
 资源包迁移中断后，可用 import_asset_pack_archive(finalize_only=True) 预检并收尾。保留原 ZIP 直到完成。工具核对旧根外引用、源文件与 ZIP 的 CRC、同类型目标及重定向目标，才会原生清理重复源包。
 
+已解压且目标根不存在时，import_asset_pack_archive(copy_staged=True) 可通过引擎 Advanced Copy 包头重写完整映射中的引用。先使用 dry_run=True 预检，正式复制后检查资产类型和旧根依赖。目标已复制时不要重复执行。对资源包原有缺失引用完成修复后，使用 finalize_only=True 清理暂存源。源文件须与原 ZIP 的大小和 CRC 一致，目标类型须匹配，源包不得有组外引用。原生删除按小批次执行。
+
 第三方整包删除可使用 delete_unreferenced_uncontrolled_assets，最多 1024 个同源包。传入每个包的 SHA256，工具核对组外硬软及管理引用、文件权限与源控状态，预检后按组调用原生删除。地图须先切离。
