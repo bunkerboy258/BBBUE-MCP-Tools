@@ -186,6 +186,8 @@ TOOL_POLICIES = {
     'animation.configure_weapon_camera_recoil': {'scope': {'fields': ['blueprint_path']}},
     'animation.configure_weapon_recoil_animation_source': {'scope': {'fields': ['blueprint_path']}},
     'animation.copy_animation_skeleton_metadata': {'scope': {'fields': ['target_skeleton_path']}},
+    'skeleton_migration.restore_reference_hierarchy': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['skeleton_path']}, 'completion': 'verified_save'},
+    'skeleton_migration.transfer_mesh_binding': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['mesh_paths']}, 'completion': 'verified_save'},
     'skeleton_migration.inspect_skeletal_meshes_batch': {'access': 'read', 'world': 'any', 'completion': 'observed'},
     'skeleton_migration.setup_compatible_skeletons': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['skeleton_path']}, 'completion': 'verified_save'},
     'skeleton_migration.set_skeleton_sockets': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['skeleton_path']}, 'completion': 'verified_save'},

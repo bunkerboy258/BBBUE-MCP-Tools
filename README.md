@@ -1,5 +1,9 @@
 # BBBUE MCP Tools
 
+骨架迁移支持从参考网格恢复骨树、逐级校验源顶点绑定、从原始序列重烘高帧率动作，以及重绑纯骨骼 Control Rig。UE 5.9 已核验 68 骨、198 个网格、8 条高帧率动作和另外 280 条普通及加法序列。控制绑定重导后 8 个动画蓝图编译通过。详见 [骨架迁移](Docs/BBBSkeletonMigrationMCP.md)。
+
+共享宿主查询活动时，PIE 期间仅读取游戏世界，结束后恢复查询编辑器世界。已在 UE 5.9 连续启动和停止 PIE，核对运行时探针与世界状态，活动轮询未再触发编辑器世界访问错误。32 项 MCP 契约测试通过。
+
 资产依赖检查增加管理引用缺失清单。Python 语法检查通过，注册表覆盖范围以调用方实际回读为准。
 
 单包迁移支持无引用的异名纹理和独立构建数据。异名纹理与孤立构建包已通过 UE 5.9 回读。已移地图的独立构建数据仅允许同产品内相对位置归位，未执行自动化测试。
@@ -125,7 +129,7 @@ with McpSession(task="核对资产") as session:
 
 编辑批次自动校验、编译、保存、回读并释放资产。同一资产保持操作顺序，独立资产继续执行。故障范围由网关后台恢复；结果记录与资产占用独立维护。
 
-测试批次使用 `environment="test"` 和 `test_options={"map":"/Game/Maps/Acceptance"}`。测试宿主直接读取原项目已保存资产，默认容量两组。后续批次携带返回的 `test_host`；完成后用 `control_task(action="close", batch=...)` 回收所属测试。
+PIE 测试在项目唯一的共享编辑器内执行。用 `app.StartPIE` 进入，结束持续采样后用 `app.StopPIE` 退出。通过 `inspect_tasks` 确认活动与脏包已清零。
 
 正常关闭共享编辑器使用 `control_task(action="shutdown_host")`。零级支持 `pause_operator`、`resume_operator`、`cancel_blocker` 和 `terminate_host`；暂停默认六十秒，上限三百秒。
 

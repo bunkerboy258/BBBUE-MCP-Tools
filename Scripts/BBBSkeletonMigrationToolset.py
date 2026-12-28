@@ -34,6 +34,98 @@ class BBBSkeletonMigrationToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def restore_reference_hierarchy(skeleton_path: str, reference_mesh: str, dry_run: bool = True) -> str:
+        """
+        /**
+         * 按指定关联网格的实际参考姿势和骨骼顺序重建骨架
+         * @param skeleton_path		目标骨架包
+         * @param reference_mesh	已关联的参考网格
+         * @param dry_run			仅核对骨名和引用
+         * @return 原始与目标骨骼数量及回读状态
+         */
+        """
+        import json
+        from BBBAssetWritePolicy import require_write_access
+
+        skeleton = unreal.load_asset(skeleton_path)
+        mesh = unreal.load_asset(reference_mesh)
+        if not isinstance(skeleton, unreal.Skeleton) or not isinstance(mesh, unreal.SkeletalMesh) or mesh.skeleton != skeleton:
+            raise RuntimeError("需要明确的已关联骨架与参考网格")
+        if skeleton.get_outermost().get_path_name() != skeleton_path or not skeleton_path.startswith("/Game/"):
+            raise RuntimeError("拒绝间接引用")
+
+        modifier = unreal.SkeletonModifier()
+        if not modifier.set_skeletal_mesh(mesh):
+            raise RuntimeError("无法加载实际参考骨架")
+        names = list(modifier.get_all_bone_names())
+        old = list(skeleton.get_reference_pose().get_bone_names())
+        if not names or not set(names).issubset(old):
+            raise RuntimeError("参考骨名并非关联骨架子集")
+
+        if not dry_run:
+            require_write_access(skeleton)
+            if not unreal.BBBAssetRepairEditorLibrary.restore_reference_hierarchy(mesh, skeleton):
+                raise RuntimeError("骨架重建失败 请核对插槽与未保存内容")
+            if set(skeleton.get_reference_pose().get_bone_names()) != set(names):
+                raise RuntimeError("重建骨架回读骨名不一致")
+            if not unreal.EditorAssetLibrary.save_loaded_asset(skeleton, False):
+                raise RuntimeError("关联骨架保存失败")
+        return json.dumps({"before": len(old), "target": len(names), "saved": not dry_run})
+
+    @mcp_tool
+    @staticmethod
+    def transfer_mesh_binding(mesh_paths: list[str], reference_mesh: str, task_name: str, operation: str) -> str:
+        """
+        /**
+         * 使用全级源顶点数据转换骨骼网格的参考姿势与权重
+         * @param mesh_paths		自有网格包路径列表
+         * @param reference_mesh	目标骨架的参考网格
+         * @param task_name		项目临时目录下的任务名
+         * @param operation		导出 export 预检 check 写入 apply 或回读 verify
+         * @return 各网格处理结果
+         */
+        """
+        import json
+        import re
+        from BBBAssetWritePolicy import require_asset_write
+
+        if operation not in {"export", "check", "apply", "verify"} or not re.fullmatch(r"[A-Za-z0-9_]+", task_name):
+            raise RuntimeError("操作或任务名称无效")
+        if not 1 <= len(mesh_paths) <= 32 or len(set(mesh_paths)) != len(mesh_paths):
+            raise RuntimeError("每批需一至三十二个不重复的网格")
+        reference = unreal.load_asset(reference_mesh)
+        if not isinstance(reference, unreal.SkeletalMesh) or not reference.skeleton:
+            raise RuntimeError("目标参考网格无效")
+
+        meshes = []
+        for path in mesh_paths:
+            mesh = unreal.load_asset(path)
+            if not path.startswith("/Game/_Project/") or not isinstance(mesh, unreal.SkeletalMesh) or mesh.get_outermost().get_path_name() != path:
+                raise RuntimeError("需要明确的自有网格 " + path)
+            if mesh.get_all_morph_target_names():
+                raise RuntimeError("不能忽略形态目标 " + path)
+            meshes.append(mesh)
+
+        if operation == "apply":
+            require_asset_write(meshes)
+
+        result = {}
+        for mesh in meshes:
+            path = mesh.get_path_name()
+            status = unreal.BBBAssetRepairEditorLibrary.transfer_mesh_binding(mesh, reference, task_name, operation)
+            if status != "ok":
+                raise RuntimeError(path + " " + status)
+            if operation == "apply":
+                if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, False):
+                    raise RuntimeError("网格保存失败 " + path)
+                status = unreal.BBBAssetRepairEditorLibrary.transfer_mesh_binding(mesh, reference, task_name, "verify")
+                if status != "ok":
+                    raise RuntimeError(path + " " + status)
+            result[path] = status
+        return json.dumps(result, ensure_ascii=False)
+
+    @mcp_tool
+    @staticmethod
     def inspect_skeletal_meshes_batch(mesh_paths: list[str]) -> str:
         """
         /**
@@ -79,7 +171,7 @@ class BBBSkeletonMigrationToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
-    def retarget_sequences_to_skeleton(sequence_paths: list[str], retargeter_path: str, target_skeleton_path: str, target_mesh_path: str) -> str:
+    def retarget_sequences_to_skeleton(sequence_paths: list[str], retargeter_path: str, target_skeleton_path: str, target_mesh_path: str, source_paths: list[str] = []) -> str:
         """
         /**
          * 将已有动画序列批量原位重定向并切换到新骨架 保留全部通知、曲线与资产路径
@@ -87,12 +179,13 @@ class BBBSkeletonMigrationToolset(unreal.ToolsetDefinition):
          * @param retargeter_path\t源骨架到目标骨架的 IK Retargeter 路径
          * @param target_skeleton_path\t目标骨架路径
          * @param target_mesh_path\t目标骨架预览网格路径
+         * @param source_paths\t可选同名等时长原始动画，按目标顺序一一对应
          * @return 迁移报告 JSON
          */
         """
         import importlib
         import BBBSkeletonMigration
-        return importlib.reload(BBBSkeletonMigration).retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path)
+        return importlib.reload(BBBSkeletonMigration).retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path, source_paths)
 
     @mcp_tool
     @staticmethod

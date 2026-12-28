@@ -165,7 +165,10 @@ class BBBMcpTaskToolset(unreal.ToolsetDefinition):
         """
         worlds = _observe_worlds()
         subsystem = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-        editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        pie_active = bool(subsystem.is_in_play_in_editor())
+        editor_world = None
+        if not pie_active and not worlds:
+            editor_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
         return json.dumps({
             "process_id": os.getpid(),
             "source_version": __import__("BBBMcpBootstrap")._loaded_source_version,
@@ -176,7 +179,7 @@ class BBBMcpTaskToolset(unreal.ToolsetDefinition):
             "host_instance": _host_state["host_instance"],
             "shutdown": {key: value for key, value in _host_state.get("shutdown", {}).items() if key not in {"handle", "due"}},
             "editor_world": editor_world.get_path_name() if editor_world is not None else None,
-            "pie_active": bool(subsystem.is_in_play_in_editor()),
+            "pie_active": pie_active,
             "pie_generation": _host_state["pie_generation"],
             "worlds": [world.get_path_name() for world in worlds],
             "paused_worlds": [world.get_path_name() for world in worlds if unreal.GameplayStatics.is_game_paused(world)],

@@ -1,6 +1,5 @@
 import gc
 import json
-import math
 import os
 import uuid
 
@@ -111,59 +110,6 @@ def set_skeleton_sockets(skeleton_path, sockets_json):
     }, ensure_ascii=False)
 
 
-def _resample_high_fps_sequence_to_30fps(seq):
-    model = seq.data_model_interface
-    fr = model.get_frame_rate()
-    fps = float(fr.numerator) / float(fr.denominator) if fr.denominator else 30.0
-    if fps <= 35.0:
-        return False
-    num_frames = int(model.get_number_of_frames())
-    if num_frames <= 1:
-        return False
-    play_len = float(model.get_play_length())
-    target_frames = max(1, int(round(play_len * 30.0)))
-    names = [str(n) for n in model.get_bone_track_names()]
-    sampled = []
-    for name in names:
-        keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(seq, name)
-        if len(keys) != num_frames + 1:
-            raise RuntimeError(f"高帧率重采样帧数不匹配: {name} ({len(keys)} != {num_frames + 1})")
-        positions, rotations, scales = [], [], []
-        for k in range(target_frames + 1):
-            u = k * (float(num_frames) / float(target_frames))
-            i0 = int(math.floor(u))
-            i1 = min(num_frames, i0 + 1)
-            alpha = u - i0
-            if alpha <= 1e-6 or i0 == i1:
-                tr = keys[i0]
-                positions.append(tr.translation)
-                rotations.append(tr.rotation)
-                scales.append(tr.scale3d)
-            else:
-                t0, t1 = keys[i0], keys[i1]
-                p0, p1 = t0.translation, t1.translation
-                s0, s1 = t0.scale3d, t1.scale3d
-                positions.append(unreal.Vector(p0.x + (p1.x - p0.x) * alpha, p0.y + (p1.y - p0.y) * alpha, p0.z + (p1.z - p0.z) * alpha))
-                rotations.append(unreal.Quat.slerp(t0.rotation, t1.rotation, alpha))
-                scales.append(unreal.Vector(s0.x + (s1.x - s0.x) * alpha, s0.y + (s1.y - s0.y) * alpha, s0.z + (s1.z - s0.z) * alpha))
-        sampled.append((name, positions, rotations, scales))
-
-    seq.modify()
-    controller = seq.controller
-    controller.open_bracket("重采样高帧率源动画至30fps以避免IK重定向截断", False)
-    try:
-        controller.set_frame_rate(unreal.FrameRate(30, 1), False)
-        controller.set_number_of_frames(unreal.FrameNumber(target_frames), False)
-        controller.remove_all_bone_tracks(False)
-        for bone_name, positions, rotations, scales in sampled:
-            controller.add_bone_curve(unreal.Name(bone_name), False)
-            if not controller.set_bone_track_keys(unreal.Name(bone_name), positions, rotations, scales, False):
-                raise RuntimeError("重采样骨骼轨道写入失败: " + bone_name)
-    finally:
-        controller.close_bracket(False)
-    return True
-
-
 def _extract_baked_tracks(baked):
     model = baked.data_model_interface
     names = [str(n) for n in model.get_bone_track_names()]
@@ -185,7 +131,9 @@ def _extract_baked_tracks(baked):
     return prepared
 
 
-def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path):
+def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path, source_paths=None):
+    if source_paths and len(source_paths) != len(sequence_paths):
+        raise RuntimeError("原始动作和目标数量不符")
     if not sequence_paths or len(sequence_paths) > 64 or len(set(sequence_paths)) != len(sequence_paths):
         raise RuntimeError("每批必须提供 1 至 64 条互不重复的动画序列")
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world() is not None:
@@ -206,14 +154,19 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
     targets = []
     asset_datas = []
     skipped = []
-    for path in sequence_paths:
+    for index, path in enumerate(sequence_paths):
         seq = unreal.load_asset(path)
         if not isinstance(seq, unreal.AnimSequence):
             raise RuntimeError("资产不是 AnimSequence: " + str(path))
-        if seq.get_skeleton() == target_skeleton:
+        if not source_paths and seq.get_skeleton() == target_skeleton:
             skipped.append(seq.get_path_name().split(".")[0])
             continue
-        ad = registry.get_asset_by_object_path(unreal.Name(seq.get_path_name()))
+        source = unreal.load_asset(source_paths[index]) if source_paths else seq
+        if not isinstance(source, unreal.AnimSequence) or source.get_name() != seq.get_name():
+            raise RuntimeError("源与目标必须为同名动画: " + path)
+        if source_paths and (source.get_skeleton() != source_mesh.skeleton or abs(source.get_play_length() - seq.get_play_length()) > 0.0001):
+            raise RuntimeError("原始动画骨架或时长不匹配: " + path)
+        ad = registry.get_asset_by_object_path(unreal.Name(source.get_path_name()))
         if not ad.is_valid():
             raise RuntimeError("动画注册信息无效: " + str(path))
         targets.append(seq)
@@ -224,8 +177,10 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
 
     require_asset_write(targets, [])
 
-    for t in targets:
-        _resample_high_fps_sequence_to_30fps(t)
+    if not source_paths:
+        for t in targets:
+            if not unreal.BBBAssetRepairEditorLibrary.synchronize_animation_samples(t):
+                raise RuntimeError("无法同步源采样数量: " + t.get_path_name())
 
     temp_root = "/Game/_Project/Test/Animation/SkelMigTmp"
     temp_folder = temp_root + "/" + uuid.uuid4().hex
@@ -293,6 +248,8 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
             finally:
                 controller.close_bracket(False)
 
+            if not unreal.BBBAssetRepairEditorLibrary.synchronize_animation_samples(target) or abs(target.get_play_length() - play_len_before) > 0.0001:
+                raise RuntimeError("重定向后采样或时长异常: " + target.get_path_name())
             if target.get_skeleton() != target_skeleton:
                 raise RuntimeError("目标骨架未生效: " + target.get_path_name())
             notify_count_after = len(unreal.AnimationLibrary.get_animation_notify_events(target))
@@ -313,9 +270,9 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
         failure = str(err)
     finally:
         gc.collect()
-        for p in created_paths:
-            if unreal.EditorAssetLibrary.does_asset_exist(p):
-                unreal.EditorAssetLibrary.delete_asset(p)
+        temporary = [unreal.load_asset(p) for p in created_paths if p.startswith(temp_folder + "/")]
+        if temporary and not unreal.EditorAssetLibrary.delete_loaded_assets(temporary):
+            raise RuntimeError("未清理全部临时动画: " + temp_folder)
         if os.path.isdir(temp_dir):
             try:
                 os.rmdir(temp_dir)
@@ -332,6 +289,54 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
     }, ensure_ascii=False)
 
 
+def _rebind_bone_rig(asset, mesh):
+    """
+    /**
+     * 按预览网格重导纯骨骼绑定的参考层级
+     * @param asset	已有控制绑定
+     * @param mesh	与目标骨架一致的预览网格
+     * @return		校验通过的骨骼数量
+     */
+    """
+    if mesh is None or not asset.get_path_name().startswith("/Game/_Project/"):
+        raise RuntimeError("控制绑定需要自有资产与明确预览网格")
+    hierarchy = asset.hierarchy
+    original = list(hierarchy.get_all_keys())
+    if not original or any(key.type != unreal.RigElementType.BONE for key in original):
+        raise RuntimeError("仅支持纯骨骼控制绑定 " + asset.get_path_name())
+
+    modifier = unreal.SkeletonModifier()
+    if not modifier.set_skeletal_mesh(mesh):
+        raise RuntimeError("无法读取预览网格的参考骨骼")
+    expected = set(modifier.get_all_bone_names())
+    if not expected or not expected.issubset({key.name for key in original}):
+        raise RuntimeError("目标骨架不是原绑定的骨骼子集")
+    graph = asset.get_controller().get_graph()
+    for node in graph.get_nodes():
+        for pin in node.get_pins():
+            if str(pin.get_cpp_type()) != "FRigElementKey":
+                continue
+            key = unreal.RigElementKey()
+            if not key.import_text(pin.get_default_value()):
+                raise RuntimeError("无法读取绑定节点的骨骼 " + pin.get_pin_path())
+            if key.type == unreal.RigElementType.BONE and key.name not in expected:
+                raise RuntimeError("绑定节点仍使用目标不存在的骨骼 " + str(key.name))
+
+    hierarchy.get_controller().import_bones_from_skeletal_mesh(mesh, "", True, True, False)
+    asset.set_preview_mesh(mesh)
+    asset.recompile_vm()
+    keys = list(asset.hierarchy.get_all_keys())
+    if {key.name for key in keys} != expected or asset.get_preview_mesh() != mesh:
+        raise RuntimeError("绑定骨骼或预览网格回读不一致")
+    subsystem = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
+    for key in keys:
+        parents = asset.hierarchy.get_parents(key)
+        actual = str(parents[0].name) if parents else "None"
+        if len(parents) > 1 or actual.casefold() != str(subsystem.get_bone_parent(mesh, key.name)).casefold():
+            raise RuntimeError("控制绑定父骨不一致 " + str(key.name))
+    return len(keys)
+
+
 def rebind_animation_assets_skeleton(asset_paths, target_skeleton_path, preview_mesh_path=""):
     if not asset_paths or len(asset_paths) > 64:
         raise RuntimeError("每批必须提供 1 至 64 个动画资产路径")
@@ -339,7 +344,7 @@ def rebind_animation_assets_skeleton(asset_paths, target_skeleton_path, preview_
     preview_mesh = None
     if preview_mesh_path:
         preview_mesh = unreal.load_asset(preview_mesh_path)
-        if not isinstance(preview_mesh, unreal.SkeletalMesh):
+        if not isinstance(preview_mesh, unreal.SkeletalMesh) or preview_mesh.skeleton != target_skeleton:
             raise RuntimeError("预览网格无效: " + str(preview_mesh_path))
 
     loaded = []
@@ -374,6 +379,8 @@ def rebind_animation_assets_skeleton(asset_paths, target_skeleton_path, preview_
         elif isinstance(asset, (unreal.BlendSpace, unreal.PoseAsset, unreal.AnimSequence)):
             if not unreal.BBBAssetRepairEditorLibrary.replace_animation_asset_skeleton(asset, target_skeleton, preview_mesh):
                 raise RuntimeError("动画资产切换骨架失败: " + pkg)
+        elif isinstance(asset, unreal.ControlRigBlueprint):
+            status_note = "bones=" + str(_rebind_bone_rig(asset, preview_mesh))
         elif isinstance(asset, unreal.AnimBlueprint):
             asset.set_editor_property("target_skeleton", target_skeleton)
             unreal.BBBBlueprintEditorLibrary.remap_animation_blend_profiles(asset, target_skeleton)
