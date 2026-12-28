@@ -7,14 +7,18 @@
 1. `skeleton_migration.inspect_skeletal_meshes_batch(mesh_paths)`：批量只读核查骨骼网格的骨架、档位、形变目标、材质槽、插槽与物理资产。
 2. `skeleton_migration.setup_compatible_skeletons(skeleton_path, compatible_skeleton_paths, preview_mesh_path="")`：为项目主骨架登记兼容骨架列表并可选绑定预览网格。
 3. `skeleton_migration.set_skeleton_sockets(skeleton_path, sockets_json)`：按精确局部变换新增或更新目标骨架上的 `USkeletalMeshSocket`。
-4. `skeleton_migration.retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path, source_paths=[])` 原位重定向项目序列，保留目标通知和曲线。默认按数据模型同步平台采样率，跳过已迁移项。可传入顺序对应、同名、等时长且符合源预览网格骨架的原始序列，强制重烘既有目标。原始序列只读。依赖编辑器库 SynchronizeAnimationSamples。每批使用独立目录并批量清理临时序列。
+4. `skeleton_migration.retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path, source_paths=[])` 原位重定向项目序列，保留目标通知和曲线。默认按数据模型同步平台采样率，跳过已迁移项。可传入顺序对应、同名、等时长且共用一个源骨架的原始序列，强制重烘既有目标。原始序列只读。依赖编辑器库 SynchronizeAnimationSamples。每批使用独立目录并批量清理临时序列。
 5. `skeleton_migration.rebind_animation_assets_skeleton(asset_paths, target_skeleton_path, preview_mesh_path="")` 支持蒙太奇、混合空间、瞄准偏移、姿势资产、Pose Search 数据、纯骨骼 Control Rig 和动画蓝图。每批最多 64 项。先处理基础依赖，最后编译主蓝图。
 6. `skeleton_migration.replace_blueprint_skeletal_meshes(blueprint_path, mesh_replacements, physics_asset_path="")`：替换角色蓝图 CDO 与构造脚本中的骨骼网格引用并重新编译保存。
 7. `skeleton_migration.rebind_physics_asset_preview_mesh(physics_asset_path, preview_mesh_path)`：核验全部刚体骨骼存在后更新物理资产预览网格。
 
 ## 序列采样与绑定校验
 
-每批传入 1 到 64 条互不重复的目标序列，使用重定向器现有的源预览网格。先做普通序列，再做引用它们的加法序列。省略 `source_paths` 时只处理尚未切换骨架的序列，按源数据模型修正平台采样。已丢失的高频骨轨必须提供原始序列，不能仅调整采样率。目标采用烘焙结果的帧率和帧数，校验骨架、时长及通知数量后保存。加法基准指向自身时改用序列内对应帧，去除递归引用。
+每批传入 1 到 64 条互不重复的目标序列，默认使用重定向器的源预览网格。先做普通序列，再做引用它们的加法序列。省略 `source_paths` 时只处理尚未切换骨架的序列，按源数据模型修正平台采样。已丢失的高频骨轨必须提供原始序列，不能仅调整采样率。目标采用烘焙结果的帧率和帧数，校验骨架、时长及通知数量后保存。加法基准指向自身时改用序列内对应帧，去除递归引用。
+
+显式原片与源预览网格使用不同骨架包时，工具读取首条原片的 `PreviewSkeletalMesh`，确认它属于原片骨架。逐项核对两个网格的实体骨序、直接父骨、局部参考平移、旋转和缩放，只允许末尾的 `VB ` 虚拟骨不同。校验通过后在本批使用原片网格，重定向器和原片保持只读。缺少网格、实体骨不匹配或同批混用骨架都会在烘焙前拒绝。
+
+UE 5.9 已用两套同源 Manny 网格核验。161 根实体骨一致，原片网格末尾另有 3 个虚拟骨。8 条滑铲动作从原包直接重烘到 68 骨，左脚入铲第 22、23 帧踝高均约 42 厘米，重定向器文件哈希保持不变。
 
 纯骨骼控制绑定限定在 `/Game/_Project/`。必须指定属于目标骨架的预览网格。目标骨名须为原绑定骨名的子集。导入前检查主图骨骼键的默认值，导入后重新编译并回读预览网格、全部骨名与直接父骨。含控制器或其他类型元素的绑定不接受此操作。随后重新编译使用该绑定的动画蓝图，检查层级告警。
 

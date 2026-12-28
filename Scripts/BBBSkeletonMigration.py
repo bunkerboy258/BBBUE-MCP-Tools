@@ -131,6 +131,35 @@ def _extract_baked_tracks(baked):
     return prepared
 
 
+def _matching_source_mesh(asset_data, skeleton, preview):
+    """同一套骨架分包发布时，验证原片网格后只在本批使用该网格。"""
+    tag = str(asset_data.get_tag_value("PreviewSkeletalMesh") or "")
+    path = tag.split("'")[1] if "'" in tag else tag
+    mesh = unreal.load_asset(path) if path.startswith("/") else None
+    if not isinstance(mesh, unreal.SkeletalMesh) or mesh.skeleton != skeleton:
+        raise RuntimeError("原片没有同骨架的预览网格: " + tag)
+    # Skeleton 可以收录其他网格的骨骼。批处理真正使用的是两个预览网格的参考骨树。
+    components = [unreal.SkeletalMeshComponent(), unreal.SkeletalMeshComponent()]
+    for component, asset in zip(components, (preview, mesh)):
+        component.set_skinned_asset_and_update(asset)
+    trees = [[component.get_bone_name(i) for i in range(component.get_num_bones())]
+             for component in components]
+    names = [name for name in trees[0] if not str(name).startswith("VB ")]
+    if not names or any(tree[:len(names)] != names or
+                        any(not str(name).startswith("VB ") for name in tree[len(names):])
+                        for tree in trees):
+        raise RuntimeError("原片网格与重定向器源骨序不同: " + path)
+    for index, name in enumerate(names):
+        if components[0].get_parent_bone(name) != components[1].get_parent_bone(name):
+            raise RuntimeError("源网格骨骼父级不同: " + str(name))
+        a, b = [component.get_ref_pose_transform(index) for component in components]
+        if ((a.translation - b.translation).length() > 0.001
+                or (a.scale3d - b.scale3d).length() > 0.0001
+                or abs(sum(x * y for x, y in zip(a.rotation.to_tuple(), b.rotation.to_tuple()))) < 0.999999):
+            raise RuntimeError("源网格参考姿势不同: " + str(name))
+    return mesh
+
+
 def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skeleton_path, target_mesh_path, source_paths=None):
     if source_paths and len(source_paths) != len(sequence_paths):
         raise RuntimeError("原始动作和目标数量不符")
@@ -164,11 +193,15 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
         source = unreal.load_asset(source_paths[index]) if source_paths else seq
         if not isinstance(source, unreal.AnimSequence) or source.get_name() != seq.get_name():
             raise RuntimeError("源与目标必须为同名动画: " + path)
-        if source_paths and (source.get_skeleton() != source_mesh.skeleton or abs(source.get_play_length() - seq.get_play_length()) > 0.0001):
-            raise RuntimeError("原始动画骨架或时长不匹配: " + path)
+        if source_paths and abs(source.get_play_length() - seq.get_play_length()) > 0.0001:
+            raise RuntimeError("原始动画时长不匹配: " + path)
         ad = registry.get_asset_by_object_path(unreal.Name(source.get_path_name()))
         if not ad.is_valid():
             raise RuntimeError("动画注册信息无效: " + str(path))
+        if source_paths and source.get_skeleton() != source_mesh.skeleton:
+            if index:
+                raise RuntimeError("同批原始动画使用了多套骨架: " + path)
+            source_mesh = _matching_source_mesh(ad, source.get_skeleton(), source_mesh)
         targets.append(seq)
         asset_datas.append(ad)
 
