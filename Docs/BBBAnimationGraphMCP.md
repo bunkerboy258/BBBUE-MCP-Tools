@@ -53,7 +53,7 @@
 拒绝脏包 PIE 每组重复或空材质列表及错误资产类型。工具只编辑已有配置 不创建配置或改写定义绑定。返回 success settings parameters groups 和 particleSystemRebuilt=false。粒子效果必须另外进行真实命中验证。
 # 角色普通运动与离散动作
 
-普通运动由 GASP MM 生成 倒地等待 接受救援 帮扶与起身使用后置 FullBody 蒙太奇。主图清理使用 [运动匹配工具](BBBMotionMatchingMCP.md) 的 motion_matching.configure_character_montage_graph 不修改空手库和装备层。僵尸事实动画工具保持独立。
+玩家普通移动由 Grounded 状态机驱动。主图与链接层用下文的 author_grounded_animation 装配。倒地等待、接受救援、帮扶与起身使用后置 FullBody 蒙太奇。僵尸事实动画工具保持独立。
 
 `configure_special_infected_actions(asset_path, sequence_paths)` 在特感事实图上原位重建动作分支。最多十个同骨架序列，依次是蓄力、冲撞、恢复、喷吐、潜行、狂攻起势、受阻收势、左移、右移和后退。未使用的位置传空字符串。冲撞按实际推进距离与表现步幅读取 `SpecialLoopPhaseFact`。潜行和三个方向步态读取 `LoopPhaseFact`，其余动作读取 `SpecialProgressFact`。混合时长由表现配置提供。死亡、爬行、踉跄与攀爬优先于此分支。工具编译并保存蓝图，等待 PIE 结束后再操作。
 
@@ -98,7 +98,8 @@
 ## 地面动作制作
 
 `animation_graph.author_grounded_animation(asset_paths, recipe)` 只在编辑状态工作。目标为明确自有包名数组。每批 1 至 32 个。recipe.rows 与目标逐项对应。每次只执行一种 recipe.action。重定向使用已有 retarget.retarget_sequences。
-- clip 处理已重定向片段。mode 取 idle jump pose cycle start stop pivot。in_place 启用原地播放。可传原始帧数 frames 及闭区间 range。pose 的 base 指向同骨架非加法样本。cycle 的 markers 建立 Support 轨。speed 为实测每秒位移并写入 GroundSpeed。切片会逐条重写骨轨。只有核实旧轨完整且仅播放范围缩短才能设置 uncut_keys。起停与急转必须传 motion 原始根位移序列与 compression 可索引曲线压缩资产。急转的原点为折返点。生成 Distance 与左右脚相位。现有原地片段省略 in_place 和 range 只写元数据。
+- clip 处理已重定向片段。mode 取 idle jump pose cycle start stop pivot。in_place 启用原地播放。可传原始帧数 frames 及闭区间 range。pose 的 base 指向同骨架非加法样本。cycle 必填 speed 与 direction。speed 是正数参考速度 单位厘米每秒 写入 GroundSpeed。direction 是骨架空间中的前进方向 [x y] 二维数组 例如 MMC 正前方为 [0 1] 正右方为 [-1 0]。markers 建立 Support 轨。切片会逐条重写骨轨。需要重新截取时传 source_clip 指向已重定向的完整原片。两者必须同骨架、骨轨、加法模式和帧率，目标无通知和同步标记，frames、range 均指向完整原片。起停与急转必须传 motion 原始根位移序列与 compression 可索引曲线压缩资产。急转的原点为折返点。生成 Distance 与左右脚相位。已裁剪的起停与急转片段仍需指定原始根轨的 range 闭区间 使区间帧数与现有骨轨一致。不要重新裁剪现有循环片段。
+- cycle start stop pivot 在球关节轨迹中扣除源根平移 再按路程重建左右脚掌速度 FootSpeed_L 和 FootSpeed_R 单位厘米每秒。StridePhase 用步幅及相对速度表示连续步态周期。循环用步幅基频确定相位原点。verified.plants 按左右脚分别返回低于 55 厘米每秒的样本数 实际接地还受高度与锁定半径约束。
 - aim 的 samples 按俯仰从下向上三行 每行从左向右三或五个同骨架网格空间加法样本。
-- set 的 fields 指定运动集属性。方向结构按方向提供明确序列路径。标量为基准速度。
-- graph 使用项目编辑器的 ConfigureGroundedGraph。主图 layer=false 需要 Grounded 下 Idle Start Cycle Stop 和主图唯一脚部放置与逐骨骼混合。layer=true 重绑链接层的主实例曲线读取。compile_only=true 只编译保存。成功后按包返回 verified。
+- set 的 fields 指定运动集属性。方向结构按方向提供明确序列路径。标量为基准速度。步枪静止换步使用 stand_raise stand_lower crouch_raise crouch_lower 四个完整过渡片段。
+- graph 使用项目编辑器的 ConfigureGroundedGraph。主图 layer=false 需要 Grounded 下 Idle Start Cycle Stop 和主图唯一脚部放置与逐骨骼混合。主图生成 Pivot 和 Stance 状态。移动状态机必须有唯一输出，地面切换在步幅校正和手脚 IK 之前混合，末端混合仍服务后续槽位。配置双脚球关节锁定 需要 PlantSettings_Default 及 PlantSettings_Stops。layer=true 重绑链接层的主实例曲线读取。compile_only=true 只编译保存。成功后按包返回 verified。

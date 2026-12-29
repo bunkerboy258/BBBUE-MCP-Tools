@@ -33,31 +33,48 @@ def _curve(seq, name, values):
 
 def _clip(seq, row):
     mode = row['mode']
+    if mode == 'cycle':
+        direction = row.get('direction', [])
+        if len(direction) != 2 or not math.isfinite(math.hypot(*direction)) or math.hypot(*direction) <= 0.0001:
+            raise RuntimeError("循环需要骨架空间平面方向")
+        if not math.isfinite(row.get('speed', 0)) or row.get('speed', 0) <= 0:
+            raise RuntimeError("循环需要参考速度")
     if mode not in ('cycle', 'stop', 'start', 'pivot', 'pose', 'idle', 'jump'):
         raise RuntimeError("未知动作类型")
     model = seq.data_model_interface
     frames = model.get_number_of_keys() - 1
     start, end = row.get('range', [0, frames])
-    if row.get('uncut_keys') and frames == end - start:
-        seq.controller.set_number_of_frames(unreal.FrameNumber(row['frames']), False)
-        frames = model.get_number_of_keys() - 1
-    if 'range' in row and frames != end - start:
-        if frames != row['frames'] or not 0 <= start < end <= frames:
-            raise RuntimeError("切片帧数不符 " + str([seq.get_name(), frames, start, end]))
+    take = _load(row['source_clip'], unreal.AnimSequence) if row.get('source_clip') else seq
+    if take != seq:
+        full = take.data_model_interface
+        if ('range' not in row or take.get_skeleton() != seq.get_skeleton()
+                or full.get_frame_rate() != model.get_frame_rate()
+                or set(full.get_bone_track_names()) != set(model.get_bone_track_names())
+                or take.get_editor_property("additive_anim_type") != seq.get_editor_property("additive_anim_type")
+                or A.get_animation_notify_events(seq) or A.get_animation_sync_markers(seq)):
+            raise RuntimeError("重切需要同骨架同轨道同帧率原片及无通知和标记的目标")
+    if 'range' in row and (take != seq or frames != end - start):
+        source_frames = take.data_model_interface.get_number_of_keys() - 1
+        if source_frames != row['frames'] or not 0 <= start < end <= source_frames:
+            raise RuntimeError("切片帧数不符 " + str([seq.get_name(), source_frames, start, end]))
         ctrl = seq.controller
         ctrl.open_bracket("截取有效动作", False)
         try:
             # 时间范围修改不会移动控制绑定的骨轨 先按原始区间采样再写入
             samples = {}
             for bone in model.get_bone_track_names():
-                keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(seq, bone)
-                if len(keys) != frames + 1:
+                keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(take, bone)
+                if len(keys) != source_frames + 1:
                     raise RuntimeError("骨轨关键帧数错误 " + str(bone))
                 samples[bone] = [keys[i] for i in range(start, end+1)]
-            if end < frames:
-                ctrl.resize_in_frames(unreal.FrameNumber(end), unreal.FrameNumber(end), unreal.FrameNumber(frames), False)
-            if start > 0:
-                ctrl.resize_in_frames(unreal.FrameNumber(end-start), unreal.FrameNumber(0), unreal.FrameNumber(start), False)
+            if take != seq:
+                if frames != end - start:
+                    ctrl.set_number_of_frames(unreal.FrameNumber(end - start), False)
+            else:
+                if end < frames:
+                    ctrl.resize_in_frames(unreal.FrameNumber(end), unreal.FrameNumber(end), unreal.FrameNumber(frames), False)
+                if start > 0:
+                    ctrl.resize_in_frames(unreal.FrameNumber(end-start), unreal.FrameNumber(0), unreal.FrameNumber(start), False)
             for bone, keys in samples.items():
                 if mode == 'cycle':
                     keys[-1] = keys[0]
@@ -115,24 +132,74 @@ def _clip(seq, row):
     options = unreal.AnimPoseEvaluationOptions()
     options.evaluation_type = unreal.AnimDataEvalType.RAW
     options.should_retarget = False
+    # 脚掌轨迹先去掉源动画根平移 再按角色实际使用的方向与路程还原到地面
+    duration = seq.get_play_length()
+    if mode == 'cycle':
+        length = math.hypot(*direction)
+        axis = [v / length for v in direction]
+        travel = [duration * row['speed'] * i / frames for i in range(frames+1)]
+    else:
+        origin = points[turn] if mode == 'pivot' else points[0]
+        offset = [a - b for a, b in zip(points[-1], origin)]
+        length = math.hypot(*offset)
+        if length < 0.001:
+            raise RuntimeError('缺少根位移方向')
+        axis = [v / length for v in offset]
+        travel = distance
+    feet = [[], []]
     heights = []
     for i in range(frames+1):
         pose = seq.get_anim_pose_at_frame(i, options)
-        heights.append([pose.get_bone_pose(b, unreal.AnimPoseSpaces.WORLD).translation.z for b in ('foot_l', 'foot_r')])
+        def bone(name):
+            return pose.get_bone_pose(name, unreal.AnimPoseSpaces.WORLD).translation
+        root = bone('root')
+        heights.append([bone('foot_l').z, bone('foot_r').z])
+        for path, name in zip(feet, ('ball_l', 'ball_r')):
+            toe = bone(name)
+            path.append((toe.x - root.x, toe.y - root.y, toe.z - root.z))
     diff = [r-l for l, r in heights]
-    if not all(math.isfinite(v) for v in diff):
-        raise RuntimeError("脚部高度无效")
-    peak = max(range(frames), key=lambda i: diff[i])
-    trough = min(range(frames), key=lambda i: diff[i])
-    phase = [((0.25 - peak / frames) % 1.0) + i / frames for i in range(frames+1)]
-    if mode != 'cycle':
-        phase = [0.25 if v > 0 else 0.75 for v in diff]
+    speeds = [[], []]
+    for path, speed in zip(feet, speeds):
+        for i in range(frames+1):
+            left, right = max(0, i-1), min(frames, i+1)
+            delta = travel[right] - travel[left]
+            if mode == 'pivot' and i * (len(points)-1) < turn * frames:
+                delta = -delta
+            velocity = [path[right][d] - path[left][d] + delta * v for d, v in enumerate((*axis, 0))]
+            speed.append(math.hypot(*velocity) * frames / ((right - left) * duration))
+        if mode == 'cycle':
+            speed[0] = speed[-1] = (speed[0] + speed[-1]) * 0.5
+
+    # 以摆动脚经过支撑脚为四分之一周期 侧移时扣除两脚本身的站距
+    stride = [sum((r[d] - l[d]) * v for d, v in enumerate(axis)) for l, r in zip(*feet)]
+    if mode == 'cycle':
+        # 取一阶谐波的相位 避免脚尖离地峰值滞后于换脚时刻
+        sine = sum(v * math.sin(math.tau * i / frames) for i, v in enumerate(stride[:-1]))
+        cosine = sum(v * math.cos(math.tau * i / frames) for i, v in enumerate(stride[:-1]))
+        first = (math.atan2(sine, -cosine) / math.tau) % 1.0
+        phase = [first + i / frames for i in range(frames+1)]
+    else:
+        center = (min(stride) + max(stride)) * 0.5 if abs(axis[0]) > 0.9 else 0.0
+        phase = []
+        # 相位角由步幅和沿行进方向的两脚相对速度确定
+        angular_speed = max(abs(b - a) for a, b in zip(stride, stride[1:])) * frames / duration / max(1, (max(stride) - min(stride)) * 0.5)
+        for i, value in enumerate(stride):
+            left, right = max(0, i-1), min(frames, i+1)
+            velocity = (stride[right] - stride[left]) * frames / ((right - left) * duration)
+            angle = math.atan2(velocity, (center - value) * angular_speed) / math.tau
+            phase.append(angle + (round(phase[-1] - angle) if phase else 1))
+    if not all(math.isfinite(v) for keys in (*speeds, diff, phase) for v in keys):
+        raise RuntimeError("脚掌曲线无效")
+    peak = min(range(frames), key=lambda i: abs((phase[i] + 0.25) % 1 - 0.5))
+    trough = min(range(frames), key=lambda i: abs((phase[i] - 0.25) % 1 - 0.5))
     seq.controller.open_bracket("距离和落脚相位", False)
     try:
         if distance:
             _curve(seq, 'Distance', distance)
         if mode == 'cycle' and row.get('speed', 0.0) > 0.0:
             _curve(seq, 'GroundSpeed', [row['speed'], row['speed']])
+        _curve(seq, 'FootSpeed_L', speeds[0])
+        _curve(seq, 'FootSpeed_R', speeds[1])
         _curve(seq, 'RightFootUp', diff)
         _curve(seq, 'StridePhase', phase)
     finally:
@@ -144,7 +211,7 @@ def _clip(seq, row):
         A.add_animation_notify_track(seq, 'Support')
         for label, frame in [('LeftPlant', peak), ('RightPlant', trough)]:
             A.add_animation_sync_marker(seq, label, seq.get_play_length()*frame/frames, 'Support')
-    return {'frames': frames, 'mode': mode, 'support': [peak, trough], 'distance': [round(distance[0], 2), round(distance[-1], 2)] if distance else []}
+    return {'frames': frames, 'mode': mode, 'plants': [sum(v < 55 for v in side) for side in speeds], 'support': [peak, trough], 'distance': [round(distance[0], 2), round(distance[-1], 2)] if distance else []}
 
 
 def _configure_set(asset, row):
@@ -225,9 +292,11 @@ def run(paths, recipe):
             raise RuntimeError("操作和资产类型不符 " + path)
         if not E.save_loaded_asset(obj, False) or E.load_asset(path) != obj:
             raise RuntimeError("资产保存回读失败 " + path)
-        if action == 'clip' and report.get('distance'):
+        if action == 'clip' and 'plants' in report:
             curves = {str(k).casefold() for k in A.get_animation_curve_names(obj, unreal.RawCurveTrackTypes.RCT_FLOAT)}
-            if not {'distance', 'rightfootup', 'stridephase'}.issubset(curves):
+            required = {'footspeed_l', 'footspeed_r', 'rightfootup', 'stridephase'}
+            required.add('groundspeed' if row['mode'] == 'cycle' else 'distance')
+            if not required.issubset(curves):
                 raise RuntimeError("曲线回读失败 " + path)
         result.append(dict(report, asset=path))
     return json.dumps({'saved': paths, 'verified': result}, ensure_ascii=False)

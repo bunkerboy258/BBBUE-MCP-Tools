@@ -51,6 +51,10 @@ def snapshot(mesh, main, runtime):
         ))
     result["meshWorld"] = transform(mesh.get_world_transform())
     result["aiming"] = main.is_aiming()
+    result["weaponReady"] = main.is_weapon_ready()
+    result["aimOffsetAlpha"] = float(main.get_aim_offset_alpha())
+    result["aimOffsetPitch"] = float(main.get_aim_offset_pitch())
+    result["aimOffsetYaw"] = float(main.get_aim_offset_yaw())
     result["running"] = main.is_running()
     result["fireIntent"] = main.has_fire_intent()
     angles = main.get_weapon_pose_offset_angles()
@@ -71,12 +75,7 @@ def snapshot(mesh, main, runtime):
         instance = unreal.find_object(None, layer["path"])
         if not isinstance(instance, unreal.BBBAnimInstance):
             continue
-        values = {"path": layer["path"], "missingProperties": []}
-        for name in ("WeaponAimAlpha", "LocomotionAimIKAlpha"):
-            try:
-                values[name] = float(instance.get_editor_property(name))
-            except Exception:
-                values["missingProperties"].append(name)
+        values = {"path": layer["path"]}
         values["WeaponAimFollowSpeed"] = float(instance.get_weapon_aim_follow_speed())
         values["WeaponBackwardRecoilStrength"] = float(instance.get_weapon_backward_recoil_strength())
         values["curves"] = {name: float(instance.get_curve_value(name)) for name in CURVES}

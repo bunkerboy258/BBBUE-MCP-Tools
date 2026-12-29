@@ -150,7 +150,7 @@ class WeaponHandlingScopeTests(unittest.TestCase):
         tree = ast.parse((ROOT / "Scripts/BBBWeaponHandlingTools.py").read_text(encoding="utf-8-sig"))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "sample_runtime")
         constants = [node.value for node in ast.walk(function) if isinstance(node, ast.Constant)]
-        self.assertIn("/Game/_Project/Characters/BBBC_UA/AnimationSystem/Layers/ABP_BBB_LocomotionLayer_Base.ABP_BBB_LocomotionLayer_Base_C", constants)
+        self.assertIn("/Game/_Project/Characters/Animation/Blueprints/ABP_BBB_LocomotionLayer_Base.ABP_BBB_LocomotionLayer_Base_C", constants)
         layer_call = next(node for node in ast.walk(function) if isinstance(node, ast.Call)
                           and isinstance(node.func, ast.Attribute)
                           and node.func.attr == "get_linked_anim_layer_instance_by_class")
@@ -175,8 +175,8 @@ class WeaponHandlingScopeTests(unittest.TestCase):
             "characterOffset": [0, 0], "equipmentActor": actor, "ammo": ammo,
             "ammoCapacity": 8, "reloading": reloading, "actualAim": [640, 360], "viewport": [1280, 720],
             "viewRotation": [1, 2, 3], "viewFOV": 90, "muzzleRotation": [4, 5], "targetRotation": [6, 7],
-            "aimOffset": [8, 9], "healthFraction": 1, "sourceAimAlpha": 1,
-            "poseState": [0.5, 0.1, True, 0.8, False, 2],
+            "aimOffset": [8, 9], "healthFraction": 1, "aimOffsetAlpha": 1,
+            "poseState": [12.5, 0.1, -4.5, True, False, 0],
             "presentation": {"heldObjects": [], "physicsObjects": [], "niagaraComponents": [],
                 "magazineHidden": None, "mechanismPose": []}}
 
@@ -192,7 +192,9 @@ class WeaponHandlingScopeTests(unittest.TestCase):
         self.assertTrue(all(len(row) == 35 for row in result["samples"]))
         self.assertEqual(result["samples"][0][10:14], [640, 360, 1280, 720])
         self.assertEqual(result["samples"][0][14:28], [0, 0, 0, 1, 2, 3, 90, 4, 5, 6, 7, 8, 9, 1])
-        self.assertEqual(result["samples"][0][28:], [1, 0.5, 0.1, True, 0.8, False, 2])
+        self.assertEqual(result["sampleColumns"][28:], ["aimOffsetAlpha", "aimOffsetPitch", "disableAimCurve",
+            "aimOffsetYaw", "weaponReady", "fireIntent", "disableLeftHandCurve"])
+        self.assertEqual(result["samples"][0][28:], [1, 12.5, 0.1, -4.5, True, False, 0])
 
     def test_missing_muzzle_is_recorded_as_unknown(self):
         """/** @return 不具备枪口的装备不伪造零角度 */"""

@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md)可从完整原片重切骨轨并生成脚掌速度和连续步态相位。[持枪探针](Docs/BBBAnimationMigrationMCP.md)直接读取主实例的瞄准偏移和举枪状态。UE 5.9 回读 292 条动作曲线，重切 22 条跑停，单机 PIE 采样 90 帧覆盖 5 次开火，持枪工具检查 15 项通过。
+
 2026-12-29 [地面动作制作](Docs/BBBAnimationGraphMCP.md) 支持定向起停和急转的距离曲线 骨轨裁剪 落脚相位 瞄准网格和状态机装配。UE 5.9 已保存回读 327 段序列 两个瞄准网格 两套运动集并编译七个动画蓝图。单机 PIE 检查了空手移动和持枪换弹。
 
 [持枪实机采样](Docs/BBBAnimationMigrationMCP.md)读取正式公共层与主实例的举枪、开火意图和左手曲线。UE 5.9 已核对 FAL 移动换弹与后续连射的 207 个采样和弹量变化。
