@@ -9,6 +9,7 @@ from toolset_registry.registration import Registration
 from BBBAssetWritePolicy import require_asset_write, require_write_access
 
 MCP_INPUTS = {
+    'author_grounded_animation': {'recipe_json': {'type': 'object', 'additionalProperties': True}},
     'build_special_infected_assets': {'recipe_json': {'type': 'object', 'additionalProperties': True}},
 }
 
@@ -1364,5 +1365,19 @@ class BBBAnimationGraphToolset(unreal.ToolsetDefinition):
             raise RuntimeError('快照源保存失败')
         return json.dumps({'asset': blueprint.get_path_name(), 'slot': slot_name,
                            'snapshot': snapshot_property, 'condition': condition_getter, 'saved': True})
+
+    @mcp_tool
+    @staticmethod
+    def author_grounded_animation(asset_paths: list[str], recipe_json: str) -> str:
+        """
+        /**
+         * @param asset_paths 自有地面动画包列表 每批最多三十二个
+         * @param recipe_json action 为 clip set aim graph 之一 rows 顺序对应目标
+         * @return 各包保存与曲线 样本 动画集或图表编译回读
+         */
+        """
+        import BBBGroundedAnimation
+        return BBBGroundedAnimation.run(asset_paths, recipe_json)
+
 
 _registration = Registration([BBBAnimationGraphToolset])

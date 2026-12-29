@@ -257,6 +257,7 @@ TOOL_POLICIES = {
     'animation.stop_locomotion_runtime_probe': {'access': 'read', 'world': 'any'},
     'animation.submit_character_diagnostic_inputs': {'world': 'pie'},
     'animation_graph.capture_monster_stagger_samples': {'world': 'pie'},
+    'animation_graph.author_grounded_animation': {'access': 'write', 'world': 'editor', 'scope': {'fields': ['asset_paths']}, 'completion': 'verified_save'},
     'animation_graph.restore_character_directional_cycle': {'scope': {'fields': ['base_layer_path', 'child_layer_paths']}},
     'animation_graph.create_mass_presentation_variant': {'scope': {'fields': ['destination_root']}},
     'animation_graph.configure_special_infected_actions': {'scope': {'fields': ['asset_path']}, 'world': 'editor', 'completion': 'verified_save'},

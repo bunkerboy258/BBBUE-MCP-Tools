@@ -94,3 +94,11 @@
 `animation.move_split_recoil_to_layers(main_path, base_path, dry_run=true)` 检查角色主图中已有的两段固定采样后坐力。正式应用将身体叠加迁入 `FullBody_SkeletalControls` 的枪口瞄准之前，并在角色主蓝图创建本地 `HeadPoseCorrection` 层，在前臂控制之后依次执行头部跟瞄和头部后坐力。
 
 先运行默认预检，确认两份资产与原节点标识，再以 `dry_run=false` 应用。调用需要原生 `BBBBlueprintEditorLibrary.create_local_animation_layer`。两份蓝图均编译通过后才保存。存在额外消费者、非预期资源读取或新层重名时拒绝迁移。
+
+## 地面动作制作
+
+`animation_graph.author_grounded_animation(asset_paths, recipe)` 只在编辑状态工作。目标为明确自有包名数组。每批 1 至 32 个。recipe.rows 与目标逐项对应。每次只执行一种 recipe.action。重定向使用已有 retarget.retarget_sequences。
+- clip 处理已重定向片段。mode 取 idle jump pose cycle start stop pivot。in_place 启用原地播放。可传原始帧数 frames 及闭区间 range。pose 的 base 指向同骨架非加法样本。cycle 的 markers 建立 Support 轨。speed 为实测每秒位移并写入 GroundSpeed。切片会逐条重写骨轨。只有核实旧轨完整且仅播放范围缩短才能设置 uncut_keys。起停与急转必须传 motion 原始根位移序列与 compression 可索引曲线压缩资产。急转的原点为折返点。生成 Distance 与左右脚相位。现有原地片段省略 in_place 和 range 只写元数据。
+- aim 的 samples 按俯仰从下向上三行 每行从左向右三或五个同骨架网格空间加法样本。
+- set 的 fields 指定运动集属性。方向结构按方向提供明确序列路径。标量为基准速度。
+- graph 使用项目编辑器的 ConfigureGroundedGraph。主图 layer=false 需要 Grounded 下 Idle Start Cycle Stop 和主图唯一脚部放置与逐骨骼混合。layer=true 重绑链接层的主实例曲线读取。compile_only=true 只编译保存。成功后按包返回 verified。
