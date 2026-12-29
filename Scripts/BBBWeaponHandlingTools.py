@@ -113,7 +113,7 @@ def sample_runtime(action, seconds, equipment_class_path):
             "peakCamera": [max((abs(s["camera"][axis]) for s in samples), default=0) for axis in (0, 1)],
             "sampleColumns": ["time", "shot", "pitch", "yaw", "roll", "aimPitch", "aimYaw", "ammo", "ammoCapacity", "reloading", "actualAimX", "actualAimY", "viewportWidth", "viewportHeight",
                 "controlPitch", "controlYaw", "controlRoll", "viewPitch", "viewYaw", "viewRoll", "viewFOV", "muzzlePitch", "muzzleYaw", "targetPitch", "targetYaw", "poseAimPitch", "poseAimYaw", "healthFraction",
-                "sourceAimAlpha", "locomotionAimAlpha", "disableAimCurve", "raiseAfterFiring", "hipPoseWeight", "wantsIdleBreak", "idleBreakDelay"],
+                "sourceAimAlpha", "locomotionAimAlpha", "disableAimCurve", "weaponAimAlpha", "weaponReady", "fireIntent", "disableLeftHandCurve"],
             "samples": [[s["time"], s.get("shot"), *s.get("cameraActor", s["camera"]), *s["characterOffset"],
                 s.get("ammo"), s.get("ammoCapacity"), s.get("reloading"), *s["actualAim"], *s["viewport"],
                 *s["camera"], *s["viewRotation"], s["viewFOV"], *s["muzzleRotation"], *s["targetRotation"], *s["aimOffset"], s["healthFraction"],
@@ -178,7 +178,7 @@ def sample_runtime(action, seconds, equipment_class_path):
     camera_manager = unreal.GameplayStatics.get_player_camera_manager(world, 0)
     if camera_manager is None:
         raise RuntimeError("持枪采样缺少实际玩家镜头")
-    layer_class = unreal.load_class(None, "/Game/_Project/Characters/BBBC_UA/Animation/blueprints/ABP_BBB_LocomotionLayer_Base.ABP_BBB_LocomotionLayer_Base_C")
+    layer_class = unreal.load_class(None, "/Game/_Project/Characters/Animation/Blueprints/ABP_BBB_LocomotionLayer_Base.ABP_BBB_LocomotionLayer_Base_C")
     if layer_class is None:
         raise RuntimeError("持枪采样缺少正式公共动画层")
     start = unreal.GameplayStatics.get_time_seconds(world)
@@ -244,12 +244,11 @@ def sample_runtime(action, seconds, equipment_class_path):
             if layer:
                 sample["follow"] = layer.get_weapon_aim_follow_speed()
                 sample["backwardAlpha"] = layer.get_weapon_backward_recoil_strength()
-                sample["recoilTime"] = layer.get_weapon_recoil_time()
                 sway = layer.get_weapon_pose_offset_angles()
                 sample["aimOffset"] = [sway.x, sway.y]
                 sample["poseState"] = [layer.get_editor_property("LocomotionAimIKAlpha"), layer.get_curve_value("DisableAimIK"),
-                    layer.get_editor_property("RaiseWeaponAfterFiring"), layer.get_editor_property("HipFireUpperBodyOverrideWeight"),
-                    layer.get_editor_property("WantsIdleBreak"), layer.get_editor_property("TimeUntilNextIdleBreak")]
+                    layer.get_editor_property("WeaponAimAlpha"), main.is_weapon_ready(), main.has_fire_intent(),
+                    main.get_curve_value("DisableLeftHandIK")]
             sample["presentation"] = _presentation_sample(world, mesh, equipment_mesh)
             state["samples"].append(sample)
             if time >= seconds:

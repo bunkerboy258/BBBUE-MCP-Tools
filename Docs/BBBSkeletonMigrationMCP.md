@@ -1,5 +1,17 @@
 # 通用骨架升级与原位迁移工具集
 
+## 模块角色与手工动作
+
+以下接口依赖同版本的 BBBAssetRepairEditorLibrary。先核实所有输入包和宿主身份。每次操作完成后按返回结果复读已保存的资产。
+
+- `skeleton_migration.add_pose_followers(blueprint_path, component_names)` 在项目角色蓝图中建立 1 至 40 个具名骨骼网格组件。名称必须唯一且未占用。组件挂接到角色主网格，初始隐藏、无碰撞、不独立更新，运行时由外观系统设置网格和领姿组件。
+- `skeleton_migration.copy_slot_groups(source_skeleton_path, target_skeleton_path, slots)` 仅复制明确列出的蒙太奇槽及其组，返回槽与组的对应关系。缺失源槽时拒绝操作。此操作不写骨树、插槽、参考姿势或蒙皮。
+- `skeleton_migration.rebuild_authored_poses(sequence_paths, target_mesh_path, bone_map, pins)` 每批 1 至 32 条不同的手工动作。名称表从目标骨映射到源骨，同名自动匹配，映射为 None 保留目标参考局部姿势。按组件空间参考旋转差重建，保留目标骨长。pins 指定辅助骨跟随的目标骨，驱动骨须在骨树顺序中先出现。处理后核对模型键数、平台采样键数和通知数量。该入口不适用于有原始动画及已审核重定向器的动作包。
+
+- `skeleton_migration.inspect_sequence_channels(sequence_paths)` 只读查询 1 至 64 个动画序列。每项包含骨架、模型键数、播放倍率、通知名与时长、同步标记、各浮点曲线键数和时间值对的 SHA-256。按对应路径比较源与目标。摘要不包含曲线切线和骨骼轨迹。
+
+UE 5.9 验证了 11 个模块、5 个蒙太奇槽、351 轨手工动作，以及 518 个正式目标与 258 个候选目标从原始动画直接重烘。776 对模型键数一致，其中 52 对含浮点曲线，逐曲线时间和值摘要一致。源动作无通知和同步标记。
+
 工具集 `BBBSkeletonMigrationToolset`（域 `skeleton_migration`）已加入 `BBBMcpCapabilities.TOOL_DOMAINS`，随 MCP 宿主启动自动注册，实现位于 `Scripts/BBBSkeletonMigration.py`。
 
 ## 工具清单

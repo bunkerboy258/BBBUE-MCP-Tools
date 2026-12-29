@@ -322,6 +322,84 @@ def retarget_sequences_to_skeleton(sequence_paths, retargeter_path, target_skele
     }, ensure_ascii=False)
 
 
+
+def _save_checked(asset):
+    if not unreal.EditorAssetLibrary.save_loaded_asset(asset, False):
+        raise RuntimeError("保存失败 " + asset.get_path_name())
+
+
+def inspect_sequence_channels(sequence_paths):
+    """/** @param sequence_paths 序列路径 @return 每条动作的原始浮点曲线键摘要和时序信息 */"""
+    import hashlib
+    if not 1 <= len(sequence_paths) <= 64:
+        raise RuntimeError("每批一至六十四个动画包")
+    records = []
+    library = unreal.AnimationLibrary
+    for path in sequence_paths:
+        seq = unreal.load_asset(path)
+        if not isinstance(seq, unreal.AnimSequence):
+            raise RuntimeError("需要动画序列 " + path)
+        curves = {}
+        for name in library.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT):
+            times, values = library.get_float_keys(seq, name)
+            data = json.dumps([list(times), list(values)], allow_nan=False).encode("utf-8")
+            curves[str(name)] = [len(times), hashlib.sha256(data).hexdigest()]
+        events = [[str(event.get_editor_property("notify_name")),
+                   library.get_anim_notify_event_trigger_time(event),
+                   library.get_anim_notify_event_duration(event)]
+                  for event in library.get_animation_notify_events(seq)]
+        records.append({"asset": seq.get_path_name().split(".")[0], "curves": curves, "notifies": events,
+                        "sync": [m.export_text() for m in library.get_animation_sync_markers(seq)],
+                        "rate": seq.get_editor_property("rate_scale"),
+                        "keys": seq.data_model_interface.get_number_of_keys(),
+                        "skeleton": seq.get_skeleton().get_path_name().split(".")[0]})
+    return json.dumps({"items": records})
+
+
+def add_pose_followers(blueprint_path, component_names):
+    bp = unreal.load_asset(blueprint_path)
+    if not isinstance(bp, unreal.Blueprint):
+        raise RuntimeError("角色蓝图无效")
+    require_write_access(bp)
+    count = unreal.BBBAssetRepairEditorLibrary.add_pose_followers(bp, component_names)
+    if count != len(component_names):
+        raise RuntimeError("名称冲突或组件编译失败")
+    _save_checked(bp)
+    return json.dumps({"count": count, "status": str(bp.get_editor_property("status"))})
+
+
+def copy_slot_groups(source_skeleton_path, target_skeleton_path, slots):
+    source = _load_skeleton(source_skeleton_path)
+    target = _load_skeleton(target_skeleton_path)
+    require_write_access(target)
+    groups = unreal.BBBAssetRepairEditorLibrary.copy_slot_groups(source, target, slots)
+    if not slots or len(groups) != len(slots):
+        raise RuntimeError("来源没有请求的槽位")
+    _save_checked(target)
+    return json.dumps(dict(zip(slots, map(str, groups))))
+
+
+def rebuild_authored_poses(sequence_paths, target_mesh_path, bone_map, pins):
+    if not 1 <= len(sequence_paths) <= 32 or len(sequence_paths) != len(set(sequence_paths)):
+        raise RuntimeError("每批 1 至 32 条不同的手工序列")
+    mesh = unreal.load_asset(target_mesh_path)
+    targets = [unreal.load_asset(p) for p in sequence_paths]
+    if not isinstance(mesh, unreal.SkeletalMesh) or any(
+            not isinstance(s, unreal.AnimSequence) or s.get_skeleton() == mesh.skeleton for s in targets):
+        raise RuntimeError("目标网格或动作无效 或动作已使用目标骨架")
+    require_asset_write(targets, [])
+    items = []
+    for seq in targets:
+        count = unreal.BBBAssetRepairEditorLibrary.rebuild_authored_pose(seq, mesh, bone_map, pins)
+        if count <= 0 or seq.get_skeleton() != mesh.skeleton:
+            raise RuntimeError("手工轨道重建失败 " + seq.get_path_name())
+        _save_checked(seq)
+        items.append({"asset": seq.get_path_name().split(".")[0], "tracks": count,
+                      "keys": seq.data_model_interface.get_number_of_keys(),
+                      "notifies": len(unreal.AnimationLibrary.get_animation_notify_events(seq))})
+    return json.dumps({"items": items})
+
+
 def _rebind_bone_rig(asset, mesh):
     """
     /**

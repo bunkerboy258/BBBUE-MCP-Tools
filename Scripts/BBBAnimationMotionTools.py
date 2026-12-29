@@ -12,7 +12,8 @@ _character_capture = None
 _character_capture_handle = None
 
 
-def start_character_capture(camera_offset, file_prefix, sample_interval_frames, sample_count, width, height):
+def start_character_capture(camera_offset, file_prefix, sample_interval_frames, sample_count, width, height,
+                            focus_bone, player_view):
     """/** @param camera_offset 角色局部跟随取景偏移 @param file_prefix 自有输出目录 @param sample_interval_frames 游戏更新间隔 @param sample_count 截图数量 @param width 宽度 @param height 高度 @return 异步采样状态 */"""
     global _character_capture, _character_capture_handle
     if _character_capture_handle is not None or _capture_handle is not None:
@@ -26,9 +27,11 @@ def start_character_capture(camera_offset, file_prefix, sample_interval_frames, 
     pawn = unreal.GameplayStatics.get_player_pawn(world, 0) if world else None
     if pawn is None or unreal.GameplayStatics.is_game_paused(world):
         raise RuntimeError("角色运动采样需要运行中的本地玩家")
+    mesh = pawn.get_editor_property("mesh")
+    if not player_view and (not focus_bone or not mesh.does_socket_exist(focus_bone)):
+        raise RuntimeError("角色缺少取景骨骼或插槽 " + str(focus_bone))
     directory = os.path.abspath(os.path.join(unreal.Paths.project_saved_dir(), "temp", file_prefix))
     os.makedirs(directory, exist_ok=False)
-    mesh = pawn.get_editor_property("mesh")
     _character_capture = {"state": "recording", "directory": directory, "rows": [], "images": [], "error": None}
     last_world_time = unreal.GameplayStatics.get_time_seconds(world)
     game_updates = 0
@@ -58,7 +61,19 @@ def start_character_capture(camera_offset, file_prefix, sample_interval_frames, 
             snapshot = json.loads(unreal.BBBBlueprintEditorLibrary.probe_character_animation_runtime(pawn))
             location = unreal.Vector(*camera_offset).rotate(pawn.get_actor_rotation())
             image = os.path.join(directory, "frame_{:04d}.png".format(len(_character_capture["images"])))
-            _capture_image(world, mesh, [location.x, location.y, location.z], image, 1.0, 5000.0, "pelvis", width, height)
+            if player_view:
+                manager = unreal.GameplayStatics.get_player_camera_manager(world, 0)
+                if not manager:
+                    raise RuntimeError("本地玩家相机不存在")
+                pos = manager.get_camera_location()
+                rot = manager.get_camera_rotation()
+                fov = manager.get_fov_angle()
+                snapshot["playerCamera"] = {"location": [pos.x, pos.y, pos.z],
+                                            "rotation": [rot.pitch, rot.yaw, rot.roll], "fov": fov}
+                _capture_image(world, mesh, None, image, None, 0, None, width, height, (pos, rot, fov))
+            else:
+                _capture_image(world, mesh, [location.x, location.y, location.z], image,
+                               1.0, 5000.0, focus_bone, width, height)
             if not os.path.isfile(image):
                 raise RuntimeError("角色运动截图未生成 需要可渲染测试宿主")
             _character_capture["rows"].append(snapshot)
@@ -89,24 +104,34 @@ def _transform(value):
             "scale": [value.scale3d.x, value.scale3d.y, value.scale3d.z]}
 
 
-def _capture_image(world, mesh, offset, path, exposure_compensation, fill_light_intensity, focus_bone, width=768, height=768):
-    target = mesh.get_socket_location(focus_bone)
-    location = target + unreal.Vector(*offset)
-    rotation = unreal.MathLibrary.find_look_at_rotation(location, target)
+def _capture_image(world, mesh, offset, path, exposure_compensation, fill_light_intensity, focus_bone, width=768, height=768, view=None):
+    if view:
+        location, rotation, fov = view
+    else:
+        target = mesh.get_socket_location(focus_bone)
+        location = target + unreal.Vector(*offset)
+        rotation = unreal.MathLibrary.find_look_at_rotation(location, target)
+        fov = 45.0
     camera = unreal.BBBBlueprintEditorLibrary.spawn_transient_pie_actor(
         world, unreal.SceneCapture2D, unreal.Transform(location=location, rotation=rotation))
-    light = unreal.BBBBlueprintEditorLibrary.spawn_transient_pie_actor(
-        world, unreal.PointLight, unreal.Transform(location=location))
+    if not camera:
+        raise RuntimeError("无法创建动作取景相机")
+    light = None
     try:
-        light.light_component.set_intensity(fill_light_intensity)
-        light.light_component.set_attenuation_radius(600.0)
-        light.light_component.set_cast_shadows(False)
+        if fill_light_intensity > 0:
+            light = unreal.BBBBlueprintEditorLibrary.spawn_transient_pie_actor(
+                world, unreal.PointLight, unreal.Transform(location=location))
+            light.light_component.set_intensity(fill_light_intensity)
+            light.light_component.set_attenuation_radius(600.0)
+            light.light_component.set_cast_shadows(False)
         component = camera.capture_component2d
+        component.set_editor_property("capture_every_frame", False)
+        component.set_editor_property("capture_on_movement", False)
         target_texture = unreal.RenderingLibrary.create_render_target2d(
             world, max(64, min(width, 2048)), max(64, min(height, 2048)), unreal.TextureRenderTargetFormat.RTF_RGBA8)
         component.set_editor_property("texture_target", target_texture)
         component.set_editor_property("capture_source", unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
-        component.set_editor_property("fov_angle", 45.0)
+        component.set_editor_property("fov_angle", fov)
         # 固定曝光并关闭运动模糊 保证不同阶段的暗部与腕部轮廓可以直接比较
         settings = component.get_editor_property("post_process_settings")
         settings.set_editor_property("override_auto_exposure_method", True)
@@ -114,16 +139,17 @@ def _capture_image(world, mesh, offset, path, exposure_compensation, fill_light_
         settings.set_editor_property("override_auto_exposure_apply_physical_camera_exposure", True)
         settings.set_editor_property("auto_exposure_apply_physical_camera_exposure", False)
         settings.set_editor_property("b_override_exposure_offset", True)
-        settings.set_editor_property("exposure_offset", exposure_compensation)
+        settings.set_editor_property("exposure_offset", exposure_compensation or 0.0)
         settings.set_editor_property("override_motion_blur_amount", True)
         settings.set_editor_property("motion_blur_amount", 0.0)
         component.set_editor_property("post_process_settings", settings)
-        component.set_editor_property("post_process_blend_weight", 1.0)
+        component.set_editor_property("post_process_blend_weight", 0.0 if view else 1.0)
         component.capture_scene()
         unreal.RenderingLibrary.export_render_target(world, target_texture, os.path.dirname(path), os.path.basename(path))
     finally:
         camera.destroy_actor()
-        light.destroy_actor()
+        if light:
+            light.destroy_actor()
 
 
 def _capture_views(views_json):

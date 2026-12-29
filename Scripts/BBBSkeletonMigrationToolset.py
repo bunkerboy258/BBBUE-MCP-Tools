@@ -189,6 +189,64 @@ class BBBSkeletonMigrationToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def inspect_sequence_channels(sequence_paths: list[str]) -> str:
+        """
+        /**
+         * 读取动画曲线键摘要 同步标记及通知时间用于批量比对
+         * @param sequence_paths 一至六十四个动画包路径
+         * @return 保持输入顺序的采样信息
+         */
+        """
+        import BBBSkeletonMigration as service
+        return service.inspect_sequence_channels(sequence_paths)
+
+    @mcp_tool
+    @staticmethod
+    def add_pose_followers(blueprint_path: str, component_names: list[str]) -> str:
+        """
+        /**
+         * 创建共享角色主体姿势的空网格部件 由外观系统在运行时指定资源
+         * @param blueprint_path 角色蓝图
+         * @param component_names 不重复的新部件名称
+         * @return 实际新增数量
+         */
+        """
+        import BBBSkeletonMigration as service
+        return service.add_pose_followers(blueprint_path, component_names)
+
+    @mcp_tool
+    @staticmethod
+    def copy_slot_groups(source_skeleton_path: str, target_skeleton_path: str, slots: list[str]) -> str:
+        """
+        /**
+         * 仅登记指定的蒙太奇槽与分组 不复制骨骼或姿势
+         * @param source_skeleton_path 来源骨架
+         * @param target_skeleton_path 目标骨架
+         * @param slots 槽位名称列表
+         * @return 目标分组
+         */
+        """
+        import BBBSkeletonMigration as service
+        return service.copy_slot_groups(source_skeleton_path, target_skeleton_path, slots)
+
+    @mcp_tool
+    @staticmethod
+    def rebuild_authored_poses(sequence_paths: list[str], target_mesh_path: str, bone_map: dict[str, str], pins: dict[str, str]) -> str:
+        """
+        /**
+         * 按组件参考旋转差重建手工动作 目标骨长保持原值
+         * @param sequence_paths 手工动作列表
+         * @param target_mesh_path 目标骨骼网格
+         * @param bone_map 目标骨到源骨的名称表 None 保留目标参考姿态
+         * @param pins 辅助骨到目标驱动骨的名称表
+         * @return 逐片轨道与通知核对结果
+         */
+        """
+        import BBBSkeletonMigration as service
+        return service.rebuild_authored_poses(sequence_paths, target_mesh_path, bone_map, pins)
+
+    @mcp_tool
+    @staticmethod
     def rebind_animation_assets_skeleton(asset_paths: list[str], target_skeleton_path: str, preview_mesh_path: str = "") -> str:
         """
         /**

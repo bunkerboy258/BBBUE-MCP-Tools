@@ -265,6 +265,7 @@ IK 重建通过网格查询真实父骨名，使用 FK 脚组件变换相对于�
 - 持枪运行探针额外返回逐帧样本与相机 Actor 实际角度 可对照武器开火序号检查响应时序及回零曲线 不读取相机私有状态 动画图仅读取独立的 `HipFire` `AimFire` 与 `Airborne` 表现字段 不再读取整份冲量配置
 
 - `sample_weapon_handling_runtime` 的 `start` 与 `status` 记录角色角度冲击 动画层跟随速度 后震权重 世界手部位置 武器开火序号和镜头角度 `equip` 只在 PIE 中创建现有装备注入调试演员 不保存关卡
+- 从正式公共动画层及派生层读取 `locomotionAimAlpha` 和 `weaponAimAlpha`。从角色主动画实例读取 `weaponReady`、`fireIntent` 和 `disableLeftHandCurve`。按返回的 `sampleColumns` 解析。手持组件可被隐藏并复用，组件仍存在不代表仍在显示。UE 5.9 单人 PIE 已核对 207 个采样，覆盖 FAL 移动腰射、换弹、弹匣显隐和瞄准连射。
 
 - `render_asset_thumbnails` 请求项可设置 `diagnostic_only=true` 只输出网格 PNG 不导入纹理 不修改资产 `yaw` 用于选择辨认模型所需角度 诊断图片验收后删除
 

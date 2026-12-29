@@ -47,7 +47,14 @@ def _inspect_sources(assets, registry, scope, saved_sources, audio_residue=None)
             for row in records:
                 tag = str(row.get_tag_value("DestinationObject") or "")
                 actual = tag.split("'", 1)[1].rstrip("'") if "'" in tag else tag
-                expected = destination + "." + str(row.asset_name)
+                # 包迁移允许同时改名 生成类和默认对象必须与原来的对象角色一一对应
+                old = source.rsplit("/", 1)[-1]
+                new = destination.rsplit("/", 1)[-1]
+                names = {old: new, old + "_C": new + "_C", "Default__" + old + "_C": "Default__" + new + "_C"}
+                name = names.get(str(row.asset_name))
+                if name is None:
+                    raise McpExecutionError("rejected", "MOVE_SOURCE_CHANGED", "旧包包含无法识别的跳转对象", {"package": source})
+                expected = destination + "." + name
                 if actual.casefold() != expected.casefold():
                     raise McpExecutionError("rejected", "MOVE_SOURCE_CHANGED", "旧重定向器不指向正式目标对象", {"package": source})
                 if expected != item["destination_object"]:

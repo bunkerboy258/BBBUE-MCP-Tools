@@ -1,5 +1,11 @@
 # BBBUE MCP Tools
 
+[持枪实机采样](Docs/BBBAnimationMigrationMCP.md)读取正式公共层与主实例的举枪、开火意图和左手曲线。UE 5.9 已核对 FAL 移动换弹与后续连射的 207 个采样和弹量变化。
+
+新增只读动画通道检查 `skeleton_migration.inspect_sequence_channels`。UE 5.9 核验 776 对序列键数和 52 对带浮点曲线的时间和值摘要。参数和覆盖范围见[骨架迁移](Docs/BBBSkeletonMigrationMCP.md)。
+
+UE 5.9 新增[姿势共享组件、槽组复制与手工动作重建](Docs/BBBSkeletonMigrationMCP.md)，已验证 11 个模块、351 轨动作和 776 条源包直转结果。[异名蓝图迁移恢复](Docs/BBBAssetMaintenanceMCP.md)按对象角色校验跳转目标。[PIE 连续采集](Docs/BBBAnimationPoseCaptureMCP.md)支持按骨骼近景或实际玩家视野取景，已验证左右手与游戏相机逐帧输出。
+
 骨架迁移支持从参考网格恢复骨树、逐级校验源顶点绑定、从原始序列重烘高帧率动作，以及重绑纯骨骼 Control Rig。UE 5.9 已核验 68 骨、198 个网格、8 条高帧率动作和另外 280 条普通及加法序列。控制绑定重导后 8 个动画蓝图编译通过。详见 [骨架迁移](Docs/BBBSkeletonMigrationMCP.md)。
 
 同一套源网格分包发布时，骨架迁移工具核对实体骨顺序、父骨和参考姿势，在批次内读取原片网格。UE 5.9 已核验 161 根一致实体骨及末尾 3 个虚拟骨的差异，8 条滑铲序列原位重烘，重定向器保持只读。

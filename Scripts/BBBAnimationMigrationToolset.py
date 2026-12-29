@@ -3678,7 +3678,8 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
     @mcp_tool
     @staticmethod
     def start_pie_character_motion_capture(camera_offset: list[float], file_prefix: str,
-            sample_interval_frames: int = 3, sample_count: int = 120, width: int = 512, height: int = 512) -> str:
+            sample_interval_frames: int = 3, sample_count: int = 120, width: int = 512, height: int = 512,
+            focus_bone: str = "pelvis", player_view: bool = False) -> str:
         """
         /**
          * 观察实际角色动画图并按游戏更新截图 不注入姿势或修改游戏时钟
@@ -3688,12 +3689,14 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
          * @param sample_count		截图数量 最多二百四十张
          * @param width		截图宽度
          * @param height		截图高度
+         * @param focus_bone		跟随模式关注的骨骼或插槽
+         * @param player_view		使用本地玩家的实际相机和视野 忽略跟随取景 不含界面
          * @return 异步观察状态 后续可在同一宿主注入真实输入
          */
         """
         import BBBAnimationMotionTools
         return BBBAnimationMotionTools.start_character_capture(camera_offset, file_prefix,
-            sample_interval_frames, sample_count, width, height)
+            sample_interval_frames, sample_count, width, height, focus_bone, player_view)
 
     @mcp_tool
     @staticmethod

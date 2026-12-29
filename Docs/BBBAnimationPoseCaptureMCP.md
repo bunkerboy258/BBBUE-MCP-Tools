@@ -1,5 +1,11 @@
 # 通用动画姿势截图
 
+## PIE 正式玩家连续取景
+
+`animation.start_pie_character_motion_capture` 的 `focus_bone` 默认 pelvis，接受实际骨名或插槽名。取景偏移跟随玩家朝向，适合逐帧观察持物接触。设置 `player_view` 为 true 时从玩家相机逐帧读取位置、旋转与视野角并写入 playerCamera，忽略取景偏移和骨名，关闭补光，不包含界面。两种方式均只触发一次单帧捕获，使用未占用的任务目录。
+
+同批次依次启动采集、注入游戏帧输入、回读 `animation.get_pie_character_motion_capture_status`。核对 motion.json 中的帧号、输入完成状态和图片数量。录制增加 GPU 读回与磁盘开销，性能采样单独执行。
+
 使用已注册的 `BBBAnimationMigrationToolset.capture_animation_pose` 渲染指定帧
 
 - 支持人物与武器骨骼网格 不要求前臂辅助骨

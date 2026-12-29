@@ -161,7 +161,7 @@ class MoveRecoveryTests(unittest.TestCase):
         """/** @return 重启恢复接管身份并保留迁移证据 */"""
         stored = {}
         self.queue.clients.store_job = lambda row: stored.update({row["id"]: copy.deepcopy(row)})
-        self.queue.clients.stored_jobs = lambda: list(copy.deepcopy(stored).values())
+        self.queue.clients.stored_editor_jobs = lambda: list(copy.deepcopy(stored).values())
         batch = self.submit_move()
         self.queue.clients.operators.manage(self.other, task="接管迁移收尾", level=0)
         self.queue.control(self.other, "recover", batch)
@@ -214,7 +214,7 @@ class MoveRecoveryTests(unittest.TestCase):
         """/** @return 重启保持迁移证据和已耗尽恢复次数 */"""
         stored = {}
         self.queue.clients.store_job = lambda row: stored.update({row["id"]: copy.deepcopy(row)})
-        self.queue.clients.stored_jobs = lambda: list(copy.deepcopy(stored).values())
+        self.queue.clients.stored_editor_jobs = lambda: list(copy.deepcopy(stored).values())
         batch = self.submit_move()
         for instant in (100, 200):
             self.now = instant
@@ -233,7 +233,7 @@ class MoveRecoveryTests(unittest.TestCase):
         """/** @return 宿主切换后保留迁移范围并等待实际身份核验 */"""
         stored = {}
         self.queue.clients.store_job = lambda row: stored.update({row["id"]: copy.deepcopy(row)})
-        self.queue.clients.stored_jobs = lambda: list(copy.deepcopy(stored).values())
+        self.queue.clients.stored_editor_jobs = lambda: list(copy.deepcopy(stored).values())
         batch = self.submit_move()
         self.backend.state.update(host_instance="new-host", dirty_packages=[])
         restored = JobQueue(self.backend, self.catalog, clock=lambda: self.now, start_worker=False, clients=self.queue.clients)
