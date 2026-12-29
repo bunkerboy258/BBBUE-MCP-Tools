@@ -101,5 +101,5 @@
 - clip 处理已重定向片段。mode 取 idle jump pose cycle start stop pivot。in_place 启用原地播放。可传原始帧数 frames 及闭区间 range。pose 的 base 指向同骨架非加法样本。cycle 必填 speed 与 direction。speed 是正数参考速度 单位厘米每秒 写入 GroundSpeed。direction 是骨架空间中的前进方向 [x y] 二维数组 例如 MMC 正前方为 [0 1] 正右方为 [-1 0]。markers 建立 Support 轨。切片会逐条重写骨轨。需要重新截取时传 source_clip 指向已重定向的完整原片。两者必须同骨架、骨轨、加法模式和帧率，目标无通知和同步标记，frames、range 均指向完整原片。起停与急转必须传 motion 原始根位移序列与 compression 可索引曲线压缩资产。急转的原点为折返点。生成 Distance 与左右脚相位。已裁剪的起停与急转片段仍需指定原始根轨的 range 闭区间 使区间帧数与现有骨轨一致。不要重新裁剪现有循环片段。
 - cycle start stop pivot 在球关节轨迹中扣除源根平移 再按路程重建左右脚掌速度 FootSpeed_L 和 FootSpeed_R 单位厘米每秒。StridePhase 用步幅及相对速度表示连续步态周期。循环用步幅基频确定相位原点。verified.plants 按左右脚分别返回低于 55 厘米每秒的样本数 实际接地还受高度与锁定半径约束。
 - aim 的 samples 按俯仰从下向上三行 每行从左向右三或五个同骨架网格空间加法样本。
-- set 的 fields 指定运动集属性。方向结构按方向提供明确序列路径。标量为基准速度。步枪静止换步使用 stand_raise stand_lower crouch_raise crouch_lower 四个完整过渡片段。
+- set 的 fields 指定运动集属性。方向结构按方向提供明确序列路径。玩家站立移动只使用 walk_cycles 和 jog_cycles 两档。瞄准和蹲伏使用对应的方向循环。每个循环的 GroundSpeed 是角色移动与动画播放共用的基准速度。不再写入运动集标量速度。步枪静止换步使用 stand_raise stand_lower crouch_raise crouch_lower 四个完整过渡片段。
 - graph 使用项目编辑器的 ConfigureGroundedGraph。主图 layer=false 需要 Grounded 下 Idle Start Cycle Stop 和主图唯一脚部放置与逐骨骼混合。主图生成 Pivot 和 Stance 状态。移动状态机必须有唯一输出，地面切换在步幅校正和手脚 IK 之前混合，末端混合仍服务后续槽位。配置双脚球关节锁定 需要 PlantSettings_Default 及 PlantSettings_Stops。layer=true 重绑链接层的主实例曲线读取。compile_only=true 只编译保存。成功后按包返回 verified。
