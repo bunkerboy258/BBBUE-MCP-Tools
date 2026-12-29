@@ -31,8 +31,41 @@ def _curve(seq, name, values):
         raise RuntimeError("曲线写入失败 " + name)
 
 
+def _foot_pose(seq):
+    # 烘焙骨盆相对脚掌位置 运行时从已混合的曲线取值
+    options = unreal.AnimPoseEvaluationOptions()
+    options.evaluation_type = unreal.AnimDataEvalType.RAW
+    options.should_retarget = False
+    paths = [[], []]
+    wrists = []
+    frames = seq.data_model_interface.get_number_of_keys()
+    for i in range(frames):
+        pose = seq.get_anim_pose_at_frame(i, options)
+        def at(name):
+            return pose.get_bone_pose(name, unreal.AnimPoseSpaces.WORLD).translation
+        center = at('pelvis')
+        for path, name in zip(paths, ('ball_l', 'ball_r')):
+            point = at(name) - center
+            path.append((point.x, point.y, point.z))
+        if i in (0, frames // 2, frames-1):
+            point = at('hand_r') - center
+            wrists.append([round(v, 2) for v in (point.x, point.y, point.z)])
+    if frames < 2 or not all(math.isfinite(v) for path in paths for p in path for v in p):
+        raise RuntimeError('脚掌坐标无效')
+    seq.controller.open_bracket("双脚相对骨盆位置", False)
+    try:
+        for path, side in zip(paths, ('L', 'R')):
+            for index, axis in enumerate('XYZ'):
+                _curve(seq, 'Ball' + side + axis, [point[index] for point in path])
+    finally:
+        seq.controller.close_bracket(False)
+    return {'keys': frames, 'wrist': wrists}
+
+
 def _clip(seq, row):
     mode = row['mode']
+    if mode == 'feet':
+        return _foot_pose(seq)
     if mode == 'cycle':
         direction = row.get('direction', [])
         if len(direction) != 2 or not math.isfinite(math.hypot(*direction)) or math.hypot(*direction) <= 0.0001:
@@ -263,6 +296,8 @@ def run(paths, recipe):
             obj.modify()
         if action == 'clip' and isinstance(obj, unreal.AnimSequence):
             report = _clip(obj, row)
+            if row.get('foot_pose') and row['mode'] != 'feet':
+                report.update(_foot_pose(obj))
         elif action == 'set' and isinstance(obj, unreal.DataAsset):
             report = _configure_set(obj, row)
         elif action == 'aim':
@@ -292,6 +327,10 @@ def run(paths, recipe):
             raise RuntimeError("操作和资产类型不符 " + path)
         if not E.save_loaded_asset(obj, False) or E.load_asset(path) != obj:
             raise RuntimeError("资产保存回读失败 " + path)
+        if action == 'clip' and 'wrist' in report:
+            curves = {str(k).casefold() for k in A.get_animation_curve_names(obj, unreal.RawCurveTrackTypes.RCT_FLOAT)}
+            if any('ball' + side + axis not in curves for side in 'lr' for axis in 'xyz'):
+                raise RuntimeError("脚位曲线回读失败 " + path)
         if action == 'clip' and 'plants' in report:
             curves = {str(k).casefold() for k in A.get_animation_curve_names(obj, unreal.RawCurveTrackTypes.RCT_FLOAT)}
             required = {'footspeed_l', 'footspeed_r', 'rightfootup', 'stridephase'}

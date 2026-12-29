@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md) 支持按骨盆烘焙双脚坐标及重排主图和装备层。回读 250 段移动与姿势曲线。UE 5.9 两轮 PIE 各执行 39 步 870 帧。地面保留五个状态。
+
 2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md)更新双档步态配置说明。已回读两套运动集的 72 条循环速度，角色蓝图重新编译并保存。
 
 2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md)可从完整原片重切骨轨并生成脚掌速度和连续步态相位。[持枪探针](Docs/BBBAnimationMigrationMCP.md)直接读取主实例的瞄准偏移和举枪状态。UE 5.9 回读 292 条动作曲线，重切 22 条跑停，单机 PIE 采样 90 帧覆盖 5 次开火，持枪工具检查 15 项通过。
