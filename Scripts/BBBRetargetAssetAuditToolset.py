@@ -116,7 +116,8 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
     @staticmethod
     def retarget_sequences(source_paths: list[str], retargeter_path: str, target_folder: str, overwrite: bool = False,
                            reference_content_directory: str = "", reference_skeleton_path: str = "", dry_run: bool = False,
-                           preserve_target_metadata: bool = False) -> str:
+                           preserve_target_metadata: bool = False, rebuild_work_folder: str = "",
+                           referencer_paths: list[str] = []) -> str:
         """
         /**
          * @param source_paths 源动画序列
@@ -127,9 +128,18 @@ class BBBRetargetAssetAuditToolset(unreal.ToolsetDefinition):
          * @param reference_skeleton_path 外部来源的骨架包路径
          * @param dry_run 只核对来源与旧目标 不写入
          * @param preserve_target_metadata 原位更新旧目标骨轨并保留其动画数据
+         * @param rebuild_work_folder 非空时用原生包替换重建全部骨轨 在此目录暂存曲线
+         * @param referencer_paths 重建目标以外的完整引用者列表
          * @return 官方批量重定向结果与逐条元数据核验
          */
         """
+        if rebuild_work_folder:
+            if not overwrite or preserve_target_metadata or reference_content_directory or reference_skeleton_path:
+                raise RuntimeError("删包重建需要本项目来源和明确覆盖授权 不能与原位更新混用")
+            import importlib
+            import BBBRetargetPackageRebuild
+            return importlib.reload(BBBRetargetPackageRebuild).run(
+                source_paths, retargeter_path, target_folder, referencer_paths, rebuild_work_folder, dry_run)
         if preserve_target_metadata:
             if not overwrite:
                 raise RuntimeError("原位替换需要 overwrite")

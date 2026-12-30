@@ -20,3 +20,13 @@ Bootstrap 统一注册。通过 `find_tools` 搜索 `retarget`，使用 `describ
 `set_retarget_pose_bone_rotations(asset_path, skeleton_side, rotations_json)` 修改自有 IK Retargeter 当前源或目标姿势中明确列出的骨骼。`skeleton_side` 为 `source` 或 `target`，`rotations_json` 是骨名到 `[x,y,z,w]` 单位四元数的 JSON 对象，提供绝对旋转偏移。工具校验预览网格骨名、保存资产并回读姿势。修改后用 `inspect_retargeter` 和 `inspect_animation_poses` 分别检查姿势和烘焙结果；不要把逐帧动画补偿当作重定向姿势。
 
 `external.retarget.batch_retarget` 的写入范围是 `target_path`。从外部工程加载源动画时，烘焙结果可能保留源动画通知内的外部 PoseSearch 资产引用。烘焙后检查目标通知及包引用；仅在明确的审核样例不参与运行时检索时，才可移除该样例的源项目通知。不要清理正式动作的通知语义。
+
+## 原生同名删包重建
+
+`retarget.retarget_sequences` 的 `overwrite=true` 与非空 `rebuild_work_folder` 一起启用原生包替换。只接受本项目来源、已有自有同名目标、同一目标目录，每批最多 32 条。不与原位更新混用。先用 `dry_run=true` 核对骨架、时长、引用和可恢复元数据。传入 `referencer_paths` 必须精确匹配目标组以外的引用者，目标、工作目录和引用者均纳入调度范围。
+
+引擎先生成新序列，再将引用切到新对象，删除旧对象并恢复正式包名。所有骨轨包括根骨均来自新烘焙。还原根运动、根锁、加法基准、循环、压缩配置、浮点曲线与同步标记。同长时逐曲线比较完整语义。仅有原始曲线及双脚相对骨盆坐标的裁短片段可以恢复到原长，使用全长原始曲线并按全长重算脚掌位置。带通知事件、来源同步标记或目标变换曲线的资产不接收。
+
+成功时删除工作目录下本批曲线副本。中途异常先查正式包、引用、脏包和工作目录下的 RetargetWork 子目录，用暂存序列恢复未写完的元数据后再清理，禁止直接重放整批。
+
+在原生替换已完成且正式路径和骨架已核验时，把本批实际的 `RetargetWork_<32 位十六进制标识>` 子目录作为 `rebuild_work_folder` 并使用完全相同的源清单，先预检再恢复。此时只恢复元数据，不再删除正式包。曲线回读严格核对名称、时间、键值、插值及其他属性，切线允许 UE 帧率转换产生的舍入误差（绝对或相对误差不超过 1e-5），返回 `maxTangentDelta`。恢复通过才清除暂存序列。

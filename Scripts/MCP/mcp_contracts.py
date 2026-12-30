@@ -583,7 +583,7 @@ TOOL_POLICIES = {
     'melee.create_melee_attack': {'scope': {'fields': ['sequence_path', 'montage_path']}},
     'melee.create_rigid_equipment_mesh': {'scope': {'fields': ['mesh_path']}},
     'melee.stage_character_aim_gate': {'scope': {'fields': ['blueprint_path', 'node_path']}},
-    'retarget.retarget_sequences': {'scope': {'fields': ['target_folder']}},
+    'retarget.retarget_sequences': {'scope': {'fields': ['target_folder', 'rebuild_work_folder', 'referencer_paths']}},
     'retarget.set_retarget_pose_bone_rotations': {'scope': {'fields': ['asset_path']}},
     'external.retarget.batch_retarget': {'scope': {'fields': ['target_path']}},
     'external.retarget.add_retarget_chain': {'scope': {'fields': ['ik_rig_path']}},
