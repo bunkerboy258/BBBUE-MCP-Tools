@@ -66,6 +66,38 @@ def _clip(seq, row):
     mode = row['mode']
     if mode == 'feet':
         return _foot_pose(seq)
+    if mode == 'turn':
+        source = _load(row['motion'], unreal.AnimSequence)
+        return json.loads(unreal.BBBBiomechanicsRecorder.extract_real_turn_yaw_curve(source, seq))
+    if mode == 'stop_settle':
+        # 按原动画根位移与目标 Idle 姿势误差自动计算精准切片区间，再走标准 stop 曲线烘焙
+        idle = _load(row['idle_clip'], unreal.AnimSequence)
+        src = _load(row['motion'], unreal.AnimSequence)
+        n = seq.data_model_interface.get_number_of_keys()
+        dt = seq.get_play_length() / max(n - 1, 1)
+        opts = unreal.AnimPoseEvaluationOptions()
+        opts.evaluation_type = unreal.AnimDataEvalType.RAW
+        opts.should_retarget = False
+        idle_pose = idle.get_anim_pose_at_frame(0, opts)
+        ip = idle_pose.get_bone_pose('pelvis', unreal.AnimPoseSpaces.WORLD).translation
+        ifl = idle_pose.get_bone_pose('foot_l', unreal.AnimPoseSpaces.WORLD).translation
+        ifr = idle_pose.get_bone_pose('foot_r', unreal.AnimPoseSpaces.WORLD).translation
+        idle_spread = math.hypot(ifl.x - ifr.x, ifl.y - ifr.y)
+        track = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(src, 'root')
+        end_r = track[-1].translation
+        f_start = next((i for i in range(len(track)) if math.hypot(track[i].translation.x - end_r.x, track[i].translation.y - end_r.y) <= 185.0), 0)
+        f_end = n - 1
+        for i in range(min(f_start + 15, n - 1), n):
+            p = seq.get_anim_pose_at_frame(i, opts)
+            pel = p.get_bone_pose('pelvis', unreal.AnimPoseSpaces.WORLD).translation
+            fl = p.get_bone_pose('foot_l', unreal.AnimPoseSpaces.WORLD).translation
+            fr = p.get_bone_pose('foot_r', unreal.AnimPoseSpaces.WORLD).translation
+            rdist = math.hypot(track[min(i, len(track) - 1)].translation.x - end_r.x, track[min(i, len(track) - 1)].translation.y - end_r.y)
+            if rdist < 1.0 and abs(math.hypot(fl.x - fr.x, fl.y - fr.y) - idle_spread) < 1.8 and math.hypot(pel.x - ip.x, pel.y - ip.y) < 3.5:
+                f_end = min(n - 1, i + int(round(0.15 / dt)))
+                break
+        row = dict(row, mode='stop', frames=n - 1, range=[f_start, f_end], in_place=True, foot_pose=True)
+        mode = 'stop'
     if mode == 'cycle':
         direction = row.get('direction', [])
         if len(direction) != 2 or not math.isfinite(math.hypot(*direction)) or math.hypot(*direction) <= 0.0001:
@@ -252,8 +284,16 @@ def _configure_set(asset, row):
     for name, value in row['fields'].items():
         if isinstance(value, dict):
             direction = asset.get_editor_property(name)
-            for key, path in value.items():
-                direction.set_editor_property(key, _load(path, unreal.AnimSequence))
+            try:
+                for key, path in value.items():
+                    direction.set_editor_property(key, _load(path, unreal.AnimSequence))
+            except Exception:
+                parts = []
+                for key, path in value.items():
+                    camel = ''.join(w.capitalize() for w in key.split('_'))
+                    loaded = _load(path, unreal.AnimSequence)
+                    parts.append(f'{camel}="{loaded.get_path_name()}"')
+                direction.import_text('(' + ','.join(parts) + ')')
             asset.set_editor_property(name, direction)
             expected[name] = value
         elif isinstance(value, str):
@@ -286,6 +326,13 @@ def run(paths, recipe):
     if any(not p.startswith('/Game/_Project/') or '..' in p or '.' in p for p in paths):
         raise RuntimeError("只接受自有资产包")
     action = recipe['action']
+    if action == 'biomechanics':
+        op = recipe.get('op', 'status')
+        if op == 'start':
+            return unreal.BBBBiomechanicsRecorder.start_recording(None, float(recipe.get('duration', 15.0)), str(recipe.get('session', 'BiomechanicsAudit')))
+        if op == 'stop':
+            return unreal.BBBBiomechanicsRecorder.stop_recording_and_analyze()
+        return unreal.BBBBiomechanicsRecorder.get_recording_status()
     existing = [_load(p, unreal.Object) if E.does_asset_exist(p) else None for p in paths]
     if action != 'aim' and not all(existing):
         raise RuntimeError("目标不存在 " + str([p for p, obj in zip(paths, existing) if not obj]))

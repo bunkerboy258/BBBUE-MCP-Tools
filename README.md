@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `turn`（从真实 Root_Motion 提取 `RemainingTurnYaw` 曲线）、`stop_settle`（按目标 Idle 姿势自动切片急停）与 `biomechanics`（桥接 `UBBBBiomechanicsRecorder` 运行时 7 项人体动力学体检）扩展，并兼容 `EditDefaultsOnly` 结构体属性写入。UE 5.9 实机 PIE 已完成 1203 帧六大动作剧本验收。
+
 2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md) 支持按骨盆烘焙双脚坐标及重排主图和装备层。回读 250 段移动与姿势曲线。UE 5.9 两轮 PIE 各执行 39 步 870 帧。地面保留五个状态。
 
 2026-12-29 [地面动作](Docs/BBBAnimationGraphMCP.md)更新双档步态配置说明。已回读两套运动集的 72 条循环速度，角色蓝图重新编译并保存。
