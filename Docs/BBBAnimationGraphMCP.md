@@ -104,6 +104,7 @@
 - `input_gait` 创建或更新 `IA_Walk`（Bool）、从 `IMC_Default` 移除 `IA_Crouch` 的 `LeftControl` 映射并写入 `IA_Walk -> LeftControl`，然后更新 `BBBPlayerController` 的 `PlayerInputSystem.Config.WalkAction` 并编译保存回读。
 - `sprint_pack` 针对已有 `UBBBLocomotionAnimSet`，批量重定向缺失的冲刺序列（循环、左右弧线、转身冲刺起步、双脚急停），从 `Root_Motion` 原片测算实速/弧线角速度并烘焙 `Ball*`、`FootSpeed_L/R`、`FootPhaseX/Y`、`Distance`、`BrakeWindow`、`TurnYaw`、`CarryGrip` 与 `Support` 同步标记，最后写入 `Sprint` 与 `SpeedScale` 并保存回读。
 - `turn_pack` 针对已有 `UBBBLocomotionAnimSet`，按真实 `Root_Motion` 批量烘焙 Lyra 标准原地转身曲线（单调 `RemainingTurnYaw`、`TurnYawWeight`、`TurnGate`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*`，顺手移除废弃 `DisableHeadLook` 曲线），倒序扫描完整落脚后的真实 `SettleTime` 并更新各姿态 `Turns` 离散表（不改姿态其余字段）。主图 `TurnInPlace` 使用双缓冲 `SequenceEvaluator` + 惯性化 `BlendListByBool`，并在 `FootPlacement` 前接入 `ModifyCurve(DisableLock_L/R = Motion.FootUnlock)`，自动清理旧 `HeadPoseCorrection` 层与 `Get_HeadLookAlpha`。
+- `jump_pack` 针对已有 `UBBBLocomotionAnimSet`，批量从 `Root_Motion` 跳跃源片裁切并烘焙根锁定（`enable_root_motion=false`, `force_root_lock=true`, `root_motion_root_lock=ZERO`）双轨连续跳跃序列与高落差滞空循环：自动识别起跳/顶点/落地帧，剥离原片追脚 `root.Z` 尖峰并按抛物线骨盆一致性同步平移 `pelvis`/`ik_foot_root`/`ik_hand_root`（保留真实原片提膝、迈步与落地缓冲且确保双脚离胶囊底 ≥ `min_foot_clearance`），烘焙 `Ball*`/`CarryGrip`/`DisableLock_L/R=1.0`，测算 `PeakTime`/`TouchTime`/`LoadTime` 并同步写入目标运动集 `Jumps` 后保存回读。
 - `strip_curves` 按 `/Game/_Project/` 目录或显式资产列表批量移除指定废弃浮点曲线（如 `DisableHeadLook`），保存并逐条回读验证。
 
 每批检查 `saved` 与 `verified`，再按包回读属性、曲线、通知或蓝图连线。已有目标在多包操作失败时可能已部分保存，先回读首个失败包再继续。

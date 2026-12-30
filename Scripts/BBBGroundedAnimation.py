@@ -1181,6 +1181,265 @@ def _strip_curves(row):
     return {'scanned': scanned, 'modified': modified, 'removed_curves': removed_total}
 
 
+def _bake_jump_clip(source_path, target_path, shouldered, compression=None, max_tuck_dip=20.0, min_foot_clearance=8.0):
+    """从 Root_Motion 跳跃原片烘焙根锁定连续跳跃序列，剥离原片追脚 root.Z 尖峰并保持抛物线骨盆一致性。"""
+    source = _load(source_path, unreal.AnimSequence)
+    src_model = source.data_model_interface
+    n = src_model.get_number_of_keys()
+    if n < 6:
+        raise RuntimeError('跳跃原片帧数过少 ' + source_path)
+    dt = source.get_play_length() / max(n - 1, 1)
+    root_keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, 'root')
+    pel_keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, 'pelvis')
+    if len(root_keys) != n or len(pel_keys) != n:
+        raise RuntimeError('跳跃原片 root/pelvis 轨长异常 ' + source_path)
+
+    f_peak = max(range(n), key=lambda i: root_keys[i].translation.z)
+    f_lift = next((i for i in range(f_peak, -1, -1) if root_keys[i].translation.z <= 1.0), 0)
+    f_touch = next((i for i in range(f_peak, n) if root_keys[i].translation.z <= 1.0), n - 1)
+    if f_touch <= f_lift + 2:
+        raise RuntimeError(f'跳跃原片空中区间无效 {source_path}: lift={f_lift}, peak={f_peak}, touch={f_touch}')
+
+    start = max(0, f_lift - 1)
+    end = n - 1
+    count = end - start + 1
+    rel_lift = f_lift - start
+    rel_peak = f_peak - start
+    rel_touch = f_touch - start
+
+    opts = unreal.AnimPoseEvaluationOptions()
+    opts.evaluation_type = unreal.AnimDataEvalType.RAW
+    opts.should_retarget = False
+    world_pel_z = []
+    leg_drop = []
+    orig_pel_z = []
+    for k in range(count):
+        src_f = start + k
+        pose = source.get_anim_pose_at_frame(src_f, opts)
+        wp = pose.get_bone_pose('pelvis', unreal.AnimPoseSpaces.WORLD).translation.z
+        wfl = pose.get_bone_pose('foot_l', unreal.AnimPoseSpaces.WORLD).translation.z
+        wfr = pose.get_bone_pose('foot_r', unreal.AnimPoseSpaces.WORLD).translation.z
+        world_pel_z.append(float(wp))
+        leg_drop.append(float(wp - min(wfl, wfr)))
+        orig_pel_z.append(float(pel_keys[src_f].translation.z))
+
+    z_lift = orig_pel_z[rel_lift]
+    z_touch = orig_pel_z[rel_touch]
+    stand_drop = leg_drop[rel_lift]
+    min_air_drop = min(leg_drop[rel_lift:rel_touch + 1])
+    leg_tuck = max(0.0, stand_drop - min_air_drop)
+    d_tuck = min(0.30 * leg_tuck, float(max_tuck_dip))
+
+    air_span = max(rel_touch - rel_lift, 1)
+    for k in range(rel_lift + 1, rel_touch):
+        u = (k - rel_lift) / air_span
+        parab = 4.0 * u * (1.0 - u)
+        z_base = (1.0 - u) * z_lift + u * z_touch
+        if parab > 0.05:
+            allowed = max(0.0, (z_base - leg_drop[k] - float(min_foot_clearance)) / parab)
+            d_tuck = min(d_tuck, allowed)
+
+    dz = [0.0] * count
+    for k in range(rel_lift + 1, rel_touch):
+        u = (k - rel_lift) / air_span
+        parab = 4.0 * u * (1.0 - u)
+        z_base = (1.0 - u) * z_lift + u * z_touch
+        z_target = max(z_base - d_tuck * parab, leg_drop[k] + float(min_foot_clearance))
+        dz[k] = z_target - orig_pel_z[k]
+
+    if E.does_asset_exist(target_path):
+        seq = _load(target_path, unreal.AnimSequence)
+    else:
+        seq = E.duplicate_asset(source_path, target_path)
+        if not isinstance(seq, unreal.AnimSequence):
+            raise RuntimeError('跳跃目标复制失败 ' + target_path)
+
+    seq.modify()
+    if compression is not None:
+        seq.set_editor_property('curve_compression_settings', compression)
+    seq.set_editor_properties({
+        'enable_root_motion': False,
+        'force_root_lock': True,
+        'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
+        'loop': False,
+    })
+
+    bone_names = list(src_model.get_bone_track_names())
+    shift_bones = {'pelvis', 'ik_foot_root', 'ik_hand_root'}
+    samples = {}
+    for bone in bone_names:
+        keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, bone)
+        if len(keys) != n:
+            raise RuntimeError(f'骨轨采样数异常 {source_path}:{bone}')
+        sliced = keys[start:end + 1]
+        if str(bone) in shift_bones:
+            pos = [unreal.Vector(v.translation.x, v.translation.y, v.translation.z + dz[k]) for k, v in enumerate(sliced)]
+        else:
+            pos = [v.translation for v in sliced]
+        samples[bone] = (pos, [v.rotation for v in sliced], [v.scale3d for v in sliced])
+
+    ctrl = seq.controller
+    ctrl.open_bracket('烘焙根锁定抛物线跳跃序列', False)
+    try:
+        cur_frames = seq.data_model_interface.get_number_of_keys() - 1
+        if cur_frames != count - 1:
+            ctrl.set_number_of_frames(unreal.FrameNumber(value=count - 1), False)
+        for bone, (pos, rot, scl) in samples.items():
+            if not ctrl.set_bone_track_keys(bone, pos, rot, scl, False):
+                raise RuntimeError(f'跳跃骨轨写入失败 {target_path}:{bone}')
+        grip_val = 0.0 if shouldered else 1.0
+        _curve(seq, 'CarryGrip', [grip_val] * count)
+        _curve(seq, 'DisableLock_L', [1.0] * count)
+        _curve(seq, 'DisableLock_R', [1.0] * count)
+    finally:
+        ctrl.close_bracket(False)
+
+    _foot_pose(seq)
+    if seq.data_model_interface.get_number_of_keys() != count:
+        raise RuntimeError('跳跃帧数回读失败 ' + target_path)
+    if not E.save_loaded_asset(seq, False):
+        raise RuntimeError('跳跃资产保存失败 ' + target_path)
+
+    load_end = min(count, rel_touch + max(1, int(round(0.38 / dt))) + 1)
+    rel_load = min(range(rel_touch, load_end), key=lambda k: orig_pel_z[k])
+    return {
+        'asset': target_path,
+        'keys': count,
+        'rel_lift': rel_lift,
+        'rel_peak': rel_peak,
+        'rel_touch': rel_touch,
+        'rel_load': rel_load,
+        'peak_time': round(rel_peak * dt, 4),
+        'touch_time': round(rel_touch * dt, 4),
+        'load_time': round(rel_load * dt, 4),
+        'd_tuck': round(d_tuck, 2),
+        'root_peak_z': round(float(root_keys[f_peak].translation.z), 2),
+    }
+
+
+def _bake_jump_air_loop(source_jump_path, target_path, hold_frame, shouldered, compression=None):
+    """从已校正的根锁定跳跃片段提取单帧高落差滞空循环序列。"""
+    source = _load(source_jump_path, unreal.AnimSequence)
+    src_model = source.data_model_interface
+    n = src_model.get_number_of_keys()
+    idx = max(0, min(int(hold_frame), n - 1))
+    if E.does_asset_exist(target_path):
+        seq = _load(target_path, unreal.AnimSequence)
+    else:
+        seq = E.duplicate_asset(source_jump_path, target_path)
+        if not isinstance(seq, unreal.AnimSequence):
+            raise RuntimeError('高落差滞空循环复制失败 ' + target_path)
+    seq.modify()
+    if compression is not None:
+        seq.set_editor_property('curve_compression_settings', compression)
+    seq.set_editor_properties({
+        'enable_root_motion': False,
+        'force_root_lock': True,
+        'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
+        'loop': True,
+    })
+    bones = list(src_model.get_bone_track_names())
+    ctrl = seq.controller
+    ctrl.open_bracket('烘焙高落差滞空循环姿势', False)
+    try:
+        ctrl.set_number_of_frames(unreal.FrameNumber(value=1), False)
+        for bone in bones:
+            keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, bone)
+            k = keys[idx]
+            if not ctrl.set_bone_track_keys(bone, [k.translation, k.translation], [k.rotation, k.rotation], [k.scale3d, k.scale3d], False):
+                raise RuntimeError(f'滞空循环骨轨写入失败 {target_path}:{bone}')
+        grip_val = 0.0 if shouldered else 1.0
+        _curve(seq, 'CarryGrip', [grip_val, grip_val])
+        _curve(seq, 'DisableLock_L', [1.0, 1.0])
+        _curve(seq, 'DisableLock_R', [1.0, 1.0])
+    finally:
+        ctrl.close_bracket(False)
+    _foot_pose(seq)
+    if seq.data_model_interface.get_number_of_keys() != 2 or not E.save_loaded_asset(seq, False):
+        raise RuntimeError('高落差滞空循环保存回读失败 ' + target_path)
+    return {'asset': target_path, 'hold_frame': idx, 'keys': 2}
+
+
+def _jump_pack(asset, row):
+    """批量从 Root_Motion 源片烘焙全套抛物线骨盆一致性跳跃序列与高落差循环，并同步写入运动集 Jumps。"""
+    compression = _load(row['compression'], unreal.AnimCurveCompressionSettings) if row.get('compression') else None
+    max_tuck_dip = float(row.get('max_tuck_dip', 20.0))
+    min_foot_clearance = float(row.get('min_foot_clearance', 8.0))
+    baked = {}
+    baked_list = []
+    for entry in row['entries']:
+        info = _bake_jump_clip(
+            entry['source'],
+            entry['target'],
+            bool(entry.get('shouldered', False)),
+            compression=compression,
+            max_tuck_dip=max_tuck_dip,
+            min_foot_clearance=min_foot_clearance,
+        )
+        baked[entry['target']] = info
+        baked_list.append(info)
+
+    air_reports = []
+    for loop_cfg in row.get('air_loops', []):
+        src_target = loop_cfg['source_target']
+        hold_frame = loop_cfg.get('hold_frame')
+        if hold_frame is None:
+            hold_frame = baked[src_target]['rel_peak']
+        air_reports.append(_bake_jump_air_loop(
+            src_target,
+            loop_cfg['target'],
+            hold_frame,
+            bool(loop_cfg.get('shouldered', False)),
+            compression=compression,
+        ))
+
+    dir_map = {
+        'Forward': unreal.BBBLocomotionDirection4.FORWARD,
+        'Right': unreal.BBBLocomotionDirection4.RIGHT,
+        'Backward': unreal.BBBLocomotionDirection4.BACKWARD,
+        'Left': unreal.BBBLocomotionDirection4.LEFT,
+    }
+    phrases = []
+    for entry in row['entries']:
+        info = baked[entry['target']]
+        clip = _load(entry['target'], unreal.AnimSequence)
+        air_clip = _load(entry['air'], unreal.AnimSequence)
+        phrase = unreal.BBBJumpPhrase()
+        phrase.set_editor_properties({
+            'direction': dir_map[entry['direction']],
+            'shouldered': bool(entry.get('shouldered', False)),
+            'stationary': bool(entry.get('stationary', False)),
+            'running': bool(entry.get('running', False)),
+            'sprinting': bool(entry.get('sprinting', False)),
+            'left_foot_up': bool(entry.get('left_foot_up', False)),
+            'takeoff': clip,
+            'air': air_clip,
+            'landing': clip,
+            'peak_time': float(info['peak_time']),
+            'touch_time': float(info['touch_time']),
+            'load_time': float(info['load_time']),
+        })
+        phrases.append(phrase)
+
+    targets = [asset] + [_load(p, unreal.DataAsset) for p in row.get('sync_sets', [])]
+    synced = []
+    for da in targets:
+        da.modify()
+        da.set_editor_property('jumps', phrases)
+        if len(da.get_editor_property('jumps')) != len(phrases):
+            raise RuntimeError('Jumps 数组写入回读数量不符 ' + da.get_path_name())
+        if not E.save_loaded_asset(da, False):
+            raise RuntimeError('运动集保存失败 ' + da.get_path_name())
+        synced.append(da.get_path_name())
+
+    return {
+        'baked_jumps': len(baked_list),
+        'air_loops': air_reports,
+        'synced_sets': synced,
+        'sample': baked_list[:4],
+    }
+
+
 def run(paths, recipe):
     """根据显式的目标列表写入并验证地面动画 不推断输出包名。"""
     paths = [str(p) for p in paths]
@@ -1243,6 +1502,8 @@ def run(paths, recipe):
             report = _sprint_pack(obj, row)
         elif action == 'turn_pack' and isinstance(obj, unreal.DataAsset):
             report = _turn_pack(obj, row)
+        elif action == 'jump_pack' and isinstance(obj, unreal.DataAsset):
+            report = _jump_pack(obj, row)
         elif action == 'aim':
             samples = [_load(p, unreal.AnimSequence) for p in row['samples']]
             points = row.get('points')

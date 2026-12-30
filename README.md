@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-31 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `jump_pack`（批量从 `Root_Motion` 跳跃源片裁切并烘焙根锁定双轨连续跳跃与高落差循环，自动剥离追脚 `root.Z` 尖峰并按抛物线骨盆一致性同步平移 `pelvis`/`ik_foot_root`/`ik_hand_root`，同步写入 `Jumps` 的 `PeakTime`/`TouchTime`/`LoadTime`）。UE 5.9 实机 PIE 已完成 8 组跳跃共 845 帧逐帧骨骼动力学与视觉截图严格验收（反物理骨盆帧 0、平地误切 `FallLoop` 0、脚底穿胶囊 0）。
+
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `strip_curves` 批量清理废弃曲线，`turn_pack` 改用倒序扫描计算真实双脚落稳 `settle_time`；移除废弃 `move_split_recoil_to_layers` 与 `HeadPoseCorrection` 文档，主图在 `FootPlacement` 前接入 `Motion.FootUnlock` 统一解脚锁并自动清理旧头部驱动层与 `neck_01` 后坐力排除项。
 
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `turn_pack`（按真实 `Root_Motion` 烘焙 Lyra 标准 `RemainingTurnYaw`、`TurnYawWeight`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*` 曲线并更新运动集各姿态离散 `Turns` 表）；同步支持 `TurnInPlace` 双缓冲 `SequenceEvaluator` 主图构图。
