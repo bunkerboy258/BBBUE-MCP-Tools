@@ -107,5 +107,7 @@
 - `profile` 为运动集写入明确的 `properties`，支持通用属性接口的 `refPath`、`structType` 配合 `structText` 及数组。缺包时指定同类数据资产 `template`。只更新列出的顶层字段，数组整体替换。MMC 的站蹲与举枪组合用四个身体姿势，六套步态的每个方向保存实测速度。Jumps 内用站定、步态、方向和抬起脚位关联两种持枪姿势，TouchTime 和 LoadTime 均为落地片内的秒数。`set` 的 `fields` 仅用于已有资产的简单动画引用、方向子字段和标量。
 - `montage` 需要与 `sequence` 共骨架且已有单一 `slot` 的蒙太奇，新目标从 `template` 复制。`anchors` 为 [原片秒, 动作秒]，从 [0,0] 到原片末尾，两轴严格递增。省略时原速播放。`in` 和 `out` 控制淡入淡出秒数。原通知会被重排，只有 `retain` 指定的轨道保留模板通知对象。各轨按原事件顺序提供同数量的 [时间] 或 [起, 终]。`states` 按 [轨道名, 原生通知状态类路径, 起, 终] 追加，类来自 `/Script/ABBB_Evac.`，全部时间按新时间线的秒数填写。重写后回读轨道、数量及区间。
 - `graph` 调用项目编辑器的 `ConfigureGroundedGraph`。主图 `layer=false` 要求现有 LocomotionStateMachine 内含 Grounded 与 Airborne。地面有 Idle、Start、Cycle、Stop、Stance、TurnInPlace，空中有 JumpStart、FallLoop、Land。工具重建内部姿势、入口别名和惯性化规则，绑定线程安全更新的 Motion、脚底曲线、观察偏移以及单次缓存的武器槽。空中换枪姿沿用主动作的双腿与足部曲线。务必先核对目标布局。`layer=true` 绑定共享装备层的手腕、左手和瞄准控制。`compile_only=true` 只编译保存。编译须得到 BS_UpToDate。
+- `input_gait` 创建或更新 `IA_Walk`（Bool）、从 `IMC_Default` 移除 `IA_Crouch` 的 `LeftControl` 映射并写入 `IA_Walk -> LeftControl`，然后更新 `BBBPlayerController` 的 `PlayerInputSystem.Config.WalkAction` 并编译保存回读。
+- `sprint_pack` 针对已有 `UBBBLocomotionAnimSet`，批量重定向缺失的冲刺序列（循环、左右弧线、转身冲刺起步、双脚急停），从 `Root_Motion` 原片测算实速/弧线角速度并烘焙 `Ball*`、`FootSpeed_L/R`、`FootPhaseX/Y`、`Distance`、`BrakeWindow`、`TurnYaw`、`CarryGrip` 与 `Support` 同步标记，最后写入 `Sprint` 与 `SpeedScale` 并保存回读。
 
 每批检查 `saved` 与 `verified`，再按包回读属性、曲线、通知或蓝图连线。已有目标在多包操作失败时可能已部分保存，先回读首个失败包再继续。

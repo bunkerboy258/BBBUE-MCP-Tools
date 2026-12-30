@@ -479,6 +479,424 @@ def _configure_set(asset, row):
     return {'fields': len(expected)}
 
 
+def _unwrap_root_yaw_deg(track):
+    """连续解包根骨每帧相对首帧的偏航角（右正左负，度）。"""
+    if not track:
+        return []
+    yaws = [0.0]
+    prev = float(track[0].rotation.rotator().yaw)
+    for t in track[1:]:
+        cur = float(t.rotation.rotator().yaw)
+        delta = (cur - prev + 180.0) % 360.0 - 180.0
+        yaws.append(yaws[-1] + delta)
+        prev = cur
+    return yaws
+
+
+def _bake_sprint_clip(seq, row, compression=None):
+    """为冲刺周期、弧线、转身起步与急停烘焙完整运行曲线并回读速度参数。"""
+    kind = row['kind']
+    model = seq.data_model_interface
+    keys_count = model.get_number_of_keys()
+    frames = max(keys_count - 1, 1)
+    duration = max(seq.get_play_length(), 1e-4)
+    dt = duration / frames
+
+    seq.set_editor_properties({
+        'enable_root_motion': False,
+        'force_root_lock': True,
+        'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
+        'loop': kind in ('cycle', 'curve'),
+    })
+    if compression is not None:
+        seq.set_editor_property('curve_compression_settings', compression)
+
+    motion_path = row.get('motion')
+    motion_seq = _load(motion_path, unreal.AnimSequence) if motion_path else None
+    track = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(motion_seq, 'root') if motion_seq else []
+
+    measured_speed = float(row.get('speed', 0.0))
+    measured_yaw_rate = float(row.get('yaw_rate', 0.0))
+    distance = []
+    turn_yaw = []
+    brake_window = []
+    travel = [0.0] * (frames + 1)
+    axis = [0.0, 1.0]
+
+    if track and len(track) >= 2:
+        pts = [(p.translation.x, p.translation.y) for p in track]
+        m_dur = max(motion_seq.get_play_length(), 1e-4)
+        seg = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            seg.append(seg[-1] + math.dist(a, b))
+        total_dist = seg[-1]
+        if kind in ('cycle', 'curve') and measured_speed <= 0.0:
+            measured_speed = total_dist / m_dur
+        if kind == 'curve':
+            yaws = _unwrap_root_yaw_deg(track)
+            if measured_yaw_rate <= 0.0:
+                measured_yaw_rate = abs(yaws[-1] - yaws[0]) / m_dur
+        if kind == 'turn_start':
+            yaws = _unwrap_root_yaw_deg(track)
+            target_angle = float(row.get('angle', yaws[-1]))
+            # 按标定角符号对齐连续偏航角（右正左负）
+            sign = 1.0 if (target_angle == 0.0 or yaws[-1] * target_angle >= 0.0) else -1.0
+            for i in range(frames + 1):
+                k = i * (len(yaws) - 1) / frames
+                j = min(int(k), len(yaws) - 2)
+                turn_yaw.append(sign * (yaws[j] + (yaws[j + 1] - yaws[j]) * (k - j)))
+        if kind in ('start', 'turn_start', 'stop'):
+            end_pt = pts[-1]
+            stop_idx = next((i for i in range(len(pts)) if all(math.dist(v, end_pt) < 1.5 for v in pts[i:])), len(pts) - 1) if kind == 'stop' else 0
+            zero = seg[stop_idx]
+            for i in range(frames + 1):
+                k = i * (len(seg) - 1) / frames
+                j = min(int(k), len(seg) - 2)
+                distance.append(seg[j] + (seg[j + 1] - seg[j]) * (k - j) - zero)
+            travel = distance
+            dx, dy = pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1]
+            nrm = math.hypot(dx, dy)
+            if nrm > 1e-3:
+                axis = [dx / nrm, dy / nrm]
+    else:
+        if kind in ('cycle', 'curve') and measured_speed <= 0.0:
+            # 若无 Root_Motion 源则尝试回读已有 GroundSpeed 曲线
+            if 'groundspeed' in {str(k).casefold() for k in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)}:
+                existing_times, existing_vals = A.get_float_keys(seq, 'GroundSpeed')
+                if existing_vals:
+                    measured_speed = float(sum(existing_vals) / len(existing_vals))
+        if kind in ('start', 'stop') and 'distance' in {str(k).casefold() for k in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)}:
+            _, dvals = A.get_float_keys(seq, 'Distance')
+            if len(dvals) >= 2:
+                for i in range(frames + 1):
+                    k = i * (len(dvals) - 1) / frames
+                    j = min(int(k), len(dvals) - 2)
+                    distance.append(float(dvals[j] + (dvals[j + 1] - dvals[j]) * (k - j)))
+                travel = distance
+
+    if kind in ('cycle', 'curve'):
+        if measured_speed <= 1.0:
+            raise RuntimeError('无法确定冲刺循环参考速度 ' + seq.get_name())
+        travel = [duration * measured_speed * i / frames for i in range(frames + 1)]
+        axis = [0.0, 1.0]
+
+    options = unreal.AnimPoseEvaluationOptions()
+    options.evaluation_type = unreal.AnimDataEvalType.RAW
+    options.should_retarget = False
+
+    ball_rel = [[], []]
+    feet = [[], []]
+    heights = []
+    for i in range(frames + 1):
+        pose = seq.get_anim_pose_at_frame(i, options)
+        def _pos(name):
+            return pose.get_bone_pose(name, unreal.AnimPoseSpaces.WORLD).translation
+        pelvis = _pos('pelvis')
+        root = _pos('root')
+        heights.append([_pos('foot_l').z, _pos('foot_r').z])
+        for bp, fp, name in zip(ball_rel, feet, ('ball_l', 'ball_r')):
+            b = _pos(name)
+            bp.append((b.x - pelvis.x, b.y - pelvis.y, b.z - pelvis.z))
+            fp.append((b.x - root.x, b.y - root.y, b.z - root.z))
+
+    speeds = [[], []]
+    for path, out in zip(feet, speeds):
+        for i in range(frames + 1):
+            l_i, r_i = max(0, i - 1), min(frames, i + 1)
+            delta = travel[r_i] - travel[l_i]
+            vel = [path[r_i][d] - path[l_i][d] + delta * v for d, v in enumerate((*axis, 0.0))]
+            out.append(math.hypot(*vel) / max((r_i - l_i) * dt, 1e-4))
+        if kind in ('cycle', 'curve'):
+            out[0] = out[-1] = 0.5 * (out[0] + out[-1])
+
+    stride = [sum((r[d] - l[d]) * v for d, v in enumerate(axis)) for l, r in zip(*feet)]
+    if kind in ('cycle', 'curve'):
+        sine = sum(v * math.sin(math.tau * i / frames) for i, v in enumerate(stride[:-1]))
+        cosine = sum(v * math.cos(math.tau * i / frames) for i, v in enumerate(stride[:-1]))
+        first = (math.atan2(sine, -cosine) / math.tau) % 1.0
+        phase = [first + i / frames for i in range(frames + 1)]
+    else:
+        span = max(max(stride) - min(stride), 1.0)
+        center = 0.5 * (min(stride) + max(stride))
+        ang_spd = max(abs(b - a) for a, b in zip(stride, stride[1:])) / max(dt * span * 0.5, 1e-4)
+        phase = []
+        for i, val in enumerate(stride):
+            l_i, r_i = max(0, i - 1), min(frames, i + 1)
+            vel = (stride[r_i] - stride[l_i]) / max((r_i - l_i) * dt, 1e-4)
+            ang = math.atan2(vel, (center - val) * ang_spd) / math.tau
+            phase.append(ang + (round(phase[-1] - ang) if phase else 1.0))
+
+    phase_x = [math.cos(math.tau * p) for p in phase]
+    phase_y = [math.sin(math.tau * p) for p in phase]
+    diff = [r - l for l, r in heights]
+
+    if kind == 'stop':
+        # 正值表示可切入制动窗，0 为末段收脚过渡，负值表示双脚已稳停（退出 Stop）
+        rem = [abs(v) for v in distance] if distance else [0.0] * (frames + 1)
+        settle_idx = frames
+        for i in range(frames + 1):
+            if rem[i] < 2.0 and speeds[0][i] < 28.0 and speeds[1][i] < 28.0:
+                if i >= int(frames * 0.25):
+                    settle_idx = i
+                    break
+        entry_end = max(1, min(settle_idx - max(2, int(round(0.18 / dt))), int(frames * 0.72)))
+        for i in range(frames + 1):
+            if i <= entry_end and rem[i] > 8.0:
+                brake_window.append(1.0)
+            elif i < settle_idx:
+                brake_window.append(0.0)
+            else:
+                brake_window.append(-1.0)
+
+    seq.controller.open_bracket('烘焙冲刺完整曲线', False)
+    try:
+        for path, side in zip(ball_rel, ('L', 'R')):
+            for axis_i, axis_name in enumerate('XYZ'):
+                _curve(seq, 'Ball' + side + axis_name, [pt[axis_i] for pt in path])
+        _curve(seq, 'FootSpeed_L', speeds[0])
+        _curve(seq, 'FootSpeed_R', speeds[1])
+        _curve(seq, 'RightFootUp', diff)
+        _curve(seq, 'StridePhase', phase)
+        _curve(seq, 'FootPhaseX', phase_x)
+        _curve(seq, 'FootPhaseY', phase_y)
+        if kind in ('cycle', 'curve'):
+            _curve(seq, 'GroundSpeed', [measured_speed, measured_speed])
+        if distance:
+            _curve(seq, 'Distance', distance)
+        if brake_window:
+            _curve(seq, 'BrakeWindow', brake_window)
+        if turn_yaw:
+            _curve(seq, 'TurnYaw', turn_yaw)
+        if 'carry_grip' in row:
+            cg = float(row['carry_grip'])
+            _curve(seq, 'CarryGrip', [cg, cg])
+    finally:
+        seq.controller.close_bracket(False)
+
+    if kind in ('cycle', 'curve'):
+        peak = min(range(frames), key=lambda i: abs((phase[i] + 0.25) % 1.0 - 0.5))
+        trough = min(range(frames), key=lambda i: abs((phase[i] - 0.25) % 1.0 - 0.5))
+        names = {str(name) for name in A.get_animation_notify_track_names(seq)}
+        if 'Support' in names:
+            A.remove_animation_notify_track(seq, 'Support')
+        A.add_animation_notify_track(seq, 'Support')
+        for label, fr in [('LeftPlant', peak), ('RightPlant', trough)]:
+            A.add_animation_sync_marker(seq, label, duration * fr / frames, 'Support')
+
+    if not E.save_loaded_asset(seq, False):
+        raise RuntimeError('冲刺序列保存失败 ' + seq.get_path_name())
+    return {
+        'asset': seq.get_path_name().split('.')[0],
+        'kind': kind,
+        'frames': frames,
+        'length': round(duration, 3),
+        'speed': round(measured_speed, 2),
+        'yaw_rate': round(measured_yaw_rate, 2),
+        'turn_end': round(turn_yaw[-1], 2) if turn_yaw else 0.0,
+    }
+
+
+def _make_key(key_name):
+    """构造有效 UE5 FKey 并验证回读名称。"""
+    for attempt in (
+        lambda: unreal.Key(key_name=key_name),
+        lambda: _import_key(f'(KeyName="{key_name}")'),
+        lambda: _import_key(key_name),
+    ):
+        try:
+            k = attempt()
+            if k and key_name in k.export_text():
+                return k
+        except Exception:
+            pass
+    k = unreal.Key()
+    k.set_editor_property('key_name', key_name)
+    return k
+
+
+def _import_key(text):
+    k = unreal.Key()
+    k.import_text(text)
+    return k
+
+
+def _input_gait(row):
+    """创建或更新 IA_Walk、将 IMC_Default 蹲伏切为仅保留 C 并将 LeftControl 绑定给 IA_Walk，同步更新玩家控制器配置。"""
+    walk_path = row['walk_action']
+    crouch_path = row['crouch_action']
+    imc_path = row['imc']
+    ctrl_path = row['controller_bp']
+    walk_key_name = row.get('walk_key', 'LeftControl')
+    crouch_keep_key = row.get('crouch_keep_key', 'C')
+    remove_crouch_keys = row.get('crouch_remove_keys', ['LeftControl'])
+
+    if E.does_asset_exist(walk_path):
+        walk_action = _load(walk_path, unreal.InputAction)
+    else:
+        folder, name = walk_path.rsplit('/', 1)
+        factory = unreal.InputAction_Factory()
+        walk_action = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.InputAction, factory)
+        if not isinstance(walk_action, unreal.InputAction):
+            raise RuntimeError('创建 IA_Walk 失败')
+    walk_action.modify()
+    walk_action.set_editor_property('value_type', unreal.InputActionValueType.BOOLEAN)
+    if not E.save_loaded_asset(walk_action, False):
+        raise RuntimeError('保存 IA_Walk 失败')
+
+    crouch_action = _load(crouch_path, unreal.InputAction)
+    imc = _load(imc_path, unreal.InputMappingContext)
+    imc.modify()
+
+    for key_name in remove_crouch_keys:
+        imc.unmap_key(crouch_action, _make_key(key_name))
+    ck = _make_key(crouch_keep_key)
+    imc.unmap_key(crouch_action, ck)
+    imc.map_key(crouch_action, ck)
+
+    wk = _make_key(walk_key_name)
+    imc.unmap_key(walk_action, wk)
+    imc.map_key(walk_action, wk)
+
+    mappings = list(imc.get_editor_property('default_key_mappings').get_editor_property('mappings'))
+    crouch_keys = [m.key.export_text() for m in mappings if m.action == crouch_action]
+    walk_keys = [m.key.export_text() for m in mappings if m.action == walk_action]
+    if any(rk in crouch_keys for rk in remove_crouch_keys) or crouch_keep_key not in crouch_keys or walk_key_name not in walk_keys:
+        raise RuntimeError(f'IMC 映射回读异常 crouch={crouch_keys} walk={walk_keys}')
+    if not E.save_loaded_asset(imc, False):
+        raise RuntimeError('保存 IMC_Default 失败')
+
+    ctrl_bp = _load(ctrl_path, unreal.Blueprint)
+    ctrl_bp.modify()
+    cdo = unreal.get_default_object(ctrl_bp.generated_class())
+    input_comp = None
+    for comp in cdo.get_components_by_class(unreal.ActorComponent):
+        if comp.get_class().get_name() == 'BBBPlayerInputSystem':
+            input_comp = comp
+            break
+    if not input_comp:
+        raise RuntimeError('控制器蓝图缺少 BBBPlayerInputSystem 组件')
+    input_comp.modify()
+    cfg = input_comp.get_editor_property('config')
+    cfg.set_editor_property('walk_action', walk_action)
+    input_comp.set_editor_property('config', cfg)
+    unreal.BlueprintEditorLibrary.compile_blueprint(ctrl_bp)
+    if ctrl_bp.get_editor_property('status') != unreal.BlueprintStatus.BS_UP_TO_DATE:
+        raise RuntimeError('控制器蓝图编译失败 ' + str(ctrl_bp.get_editor_property('status')))
+    if not E.save_loaded_asset(ctrl_bp, False):
+        raise RuntimeError('保存控制器蓝图失败')
+    cdo_after = unreal.get_default_object(ctrl_bp.generated_class())
+    verified_walk = None
+    for comp in cdo_after.get_components_by_class(unreal.ActorComponent):
+        if comp.get_class().get_name() == 'BBBPlayerInputSystem':
+            verified_walk = comp.get_editor_property('config').get_editor_property('walk_action')
+            break
+    if verified_walk != walk_action:
+        raise RuntimeError('控制器 WalkAction 回读失败')
+    return {'walk_action': walk_path, 'crouch_keys': crouch_keys, 'walk_keys': walk_keys, 'controller_compiled': True}
+
+
+def _sprint_pack(asset, row):
+    """重定向缺失的冲刺片段、烘焙全部运行曲线并装配到运动集的 Sprint 与 SpeedScale 字段。"""
+    retargeter_path = row.get('retargeter')
+    target_folder = row.get('target_folder')
+    source_clips = row.get('retarget_sources', [])
+    if retargeter_path and target_folder and source_clips:
+        missing_srcs = []
+        for src in source_clips:
+            dst = target_folder.rstrip('/') + '/' + src.rsplit('/', 1)[1]
+            if not E.does_asset_exist(dst):
+                missing_srcs.append(src)
+        if missing_srcs:
+            rtg = _load(retargeter_path, unreal.IKRetargeter)
+            rig = unreal.IKRetargeterController.get_controller(rtg)
+            src_mesh = rig.get_preview_mesh(unreal.RetargetSourceOrTarget.SOURCE)
+            dst_mesh = rig.get_preview_mesh(unreal.RetargetSourceOrTarget.TARGET)
+            registry = unreal.AssetRegistryHelpers.get_asset_registry()
+            src_datas = []
+            for p in missing_srcs:
+                s_obj = _load(p, unreal.AnimSequence)
+                ad = registry.get_asset_by_object_path(unreal.Name(s_obj.get_path_name()))
+                if not ad.is_valid():
+                    raise RuntimeError('源动画注册信息无效 ' + p)
+                src_datas.append(ad)
+            inputs = unreal.IKRetargetBatchOperationInputs()
+            inputs.assets_to_retarget = src_datas
+            inputs.source_mesh = src_mesh
+            inputs.target_mesh = dst_mesh
+            inputs.ik_retarget_asset = rtg
+            inputs.target_path = target_folder.rstrip('/')
+            inputs.include_referenced_assets = False
+            inputs.overwrite_existing_files = False
+            inputs.retain_additive_flags = True
+            unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)
+
+    compression = _load(row['compression'], unreal.AnimCurveCompressionSettings) if row.get('compression') else None
+    baked = {}
+    for clip_row in row.get('bake_clips', []):
+        seq = _load(clip_row['asset'], unreal.AnimSequence)
+        info = _bake_sprint_clip(seq, clip_row, compression)
+        baked[clip_row['asset']] = info
+
+    sprint_cfg = row.get('sprint')
+    if sprint_cfg:
+        def _obj_ref(path):
+            return _load(path, unreal.AnimSequence).get_path_name()
+
+        dir_texts = []
+        for d in sprint_cfg.get('directions', []):
+            cyc_ref = _obj_ref(d['cycle'])
+            spd = float(d.get('speed') or baked.get(d['cycle'], {}).get('speed', 0.0))
+            if spd <= 1.0:
+                raise RuntimeError('冲刺速度无效 ' + d['cycle'])
+            fields = [f'Direction={d["direction"]}', f'Cycle="{cyc_ref}"', f'Speed={spd:.4f}']
+            if d.get('start'):
+                fields.append(f'Start="{_obj_ref(d["start"])}"')
+            if d.get('second_start'):
+                fields.append(f'SecondStart="{_obj_ref(d["second_start"])}"')
+            if d.get('stop'):
+                fields.append(f'Stop="{_obj_ref(d["stop"])}"')
+            if d.get('second_stop'):
+                fields.append(f'SecondStop="{_obj_ref(d["second_stop"])}"')
+            dir_texts.append('(' + ','.join(fields) + ')')
+
+        turn_texts = []
+        for t in sprint_cfg.get('turning_starts', []):
+            clip_ref = _obj_ref(t['clip'])
+            cont = 'True' if t.get('continuous', False) else 'False'
+            settle = float(t.get('settle_time', 0.0))
+            turn_texts.append(f'(Angle={float(t["angle"]):.4f},Clip="{clip_ref}",bContinuous={cont},SettleTime={settle:.4f})')
+
+        parts = [f'Directions=({",".join(dir_texts)})', f'TurningStarts=({",".join(turn_texts)})']
+        if sprint_cfg.get('curve_left'):
+            cl_ref = _obj_ref(sprint_cfg['curve_left'])
+            cspd = float(sprint_cfg.get('curve_speed') or baked.get(sprint_cfg['curve_left'], {}).get('speed', 0.0))
+            crate = float(sprint_cfg.get('curve_rate') or baked.get(sprint_cfg['curve_left'], {}).get('yaw_rate', 0.0))
+            parts.append(f'CurveLeft="{cl_ref}"')
+            parts.append(f'CurveSpeed={cspd:.4f}')
+            parts.append(f'CurveRate={crate:.4f}')
+        if sprint_cfg.get('curve_right'):
+            parts.append(f'CurveRight="{_obj_ref(sprint_cfg["curve_right"])}"')
+
+        stride_set = unreal.BBBStrideSet()
+        stride_set.import_text('(' + ','.join(parts) + ')')
+        asset.set_editor_property('sprint', stride_set)
+
+    if 'speed_scale' in row:
+        asset.set_editor_property('speed_scale', float(row['speed_scale']))
+
+    actual_scale = float(asset.get_editor_property('speed_scale'))
+    actual_dirs = list(asset.get_editor_property('sprint').get_editor_property('directions'))
+    actual_turns = list(asset.get_editor_property('sprint').get_editor_property('turning_starts'))
+    if sprint_cfg and len(actual_dirs) != len(sprint_cfg.get('directions', [])):
+        raise RuntimeError(f'Sprint Directions 回读数量不符: {len(actual_dirs)}')
+    return {
+        'baked': list(baked.values()),
+        'speed_scale': round(actual_scale, 3),
+        'sprint_directions': len(actual_dirs),
+        'sprint_turning_starts': len(actual_turns),
+    }
+
+
 def run(paths, recipe):
     """根据显式的目标列表写入并验证地面动画 不推断输出包名。"""
     paths = [str(p) for p in paths]
@@ -497,6 +915,8 @@ def run(paths, recipe):
         if op == 'stop':
             return unreal.BBBBiomechanicsRecorder.stop_recording_and_analyze()
         return unreal.BBBBiomechanicsRecorder.get_recording_status()
+    if action == 'input_gait':
+        return json.dumps({'verified': [_input_gait(row) for row in rows]}, ensure_ascii=False)
     existing = [_load(p, unreal.Object) if E.does_asset_exist(p) else None for p in paths]
     if action not in ('aim', 'sequence', 'montage', 'profile') and not all(existing):
         raise RuntimeError("目标不存在 " + str([p for p, obj in zip(paths, existing) if not obj]))
@@ -533,6 +953,8 @@ def run(paths, recipe):
                 report.update(_foot_pose(obj))
         elif action == 'set' and isinstance(obj, unreal.DataAsset):
             report = _configure_set(obj, row)
+        elif action == 'sprint_pack' and isinstance(obj, unreal.DataAsset):
+            report = _sprint_pack(obj, row)
         elif action == 'aim':
             samples = [_load(p, unreal.AnimSequence) for p in row['samples']]
             points = row.get('points')

@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `input_gait`（创建 `IA_Walk`、清理 `IMC_Default` 蹲伏左 Ctrl 冲突并绑定控制器 `WalkAction`）与 `sprint_pack`（批量重定向冲刺循环/弧线/转身起步/急停、按真实 `Root_Motion` 烘焙全套运行曲线并写入 `Sprint` 与 `SpeedScale`）。
+
 2026-12-30 [角色动作](Docs/BBBAnimationGraphMCP.md) 扩展 UE 5.9 地面与空中状态机生成、瞄准偏移采样、运动集写入和蒙太奇制作。MMC 的七个动画蓝图已编译和保存。重启后回读主图与基础层、运动集 961 项配置及 441 个相关包的依赖，未发现差异或缺失。未做 PIE 和联机验收。
 
 2026-12-30 [动画重定向](Docs/BBBRetargetAssetAuditMCP.md) 新增 UE 原生同名删包重建与元数据恢复，调度纳入工作目录及引用者。UE 5.9 已验证 11 个包替换，其中 9 个在切线精度检查中断后完成曲线和标记恢复。另以标准重定向建立 886 个独立候选序列，逐条回读并抽样核对手脚与 IK。未执行玩法验收。
