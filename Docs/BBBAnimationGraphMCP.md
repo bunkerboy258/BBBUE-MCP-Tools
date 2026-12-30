@@ -109,5 +109,6 @@
 - `graph` 调用项目编辑器的 `ConfigureGroundedGraph`。主图 `layer=false` 要求现有 LocomotionStateMachine 内含 Grounded 与 Airborne。地面有 Idle、Start、Cycle、Stop、Stance、TurnInPlace，空中有 JumpStart、FallLoop、Land。工具重建内部姿势、入口别名和惯性化规则，绑定线程安全更新的 Motion、脚底曲线、观察偏移以及单次缓存的武器槽。空中换枪姿沿用主动作的双腿与足部曲线。务必先核对目标布局。`layer=true` 绑定共享装备层的手腕、左手和瞄准控制。`compile_only=true` 只编译保存。编译须得到 BS_UpToDate。
 - `input_gait` 创建或更新 `IA_Walk`（Bool）、从 `IMC_Default` 移除 `IA_Crouch` 的 `LeftControl` 映射并写入 `IA_Walk -> LeftControl`，然后更新 `BBBPlayerController` 的 `PlayerInputSystem.Config.WalkAction` 并编译保存回读。
 - `sprint_pack` 针对已有 `UBBBLocomotionAnimSet`，批量重定向缺失的冲刺序列（循环、左右弧线、转身冲刺起步、双脚急停），从 `Root_Motion` 原片测算实速/弧线角速度并烘焙 `Ball*`、`FootSpeed_L/R`、`FootPhaseX/Y`、`Distance`、`BrakeWindow`、`TurnYaw`、`CarryGrip` 与 `Support` 同步标记，最后写入 `Sprint` 与 `SpeedScale` 并保存回读。
+- `turn_pack` 针对已有 `UBBBLocomotionAnimSet`，按真实 `Root_Motion` 批量烘焙 Lyra 标准原地转身曲线（单调 `RemainingTurnYaw`、`TurnYawWeight`、`TurnGate`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*`），自动回读 `SettleTime` 并更新各姿态 `Turns` 离散表（不改姿态其余字段）。
 
 每批检查 `saved` 与 `verified`，再按包回读属性、曲线、通知或蓝图连线。已有目标在多包操作失败时可能已部分保存，先回读首个失败包再继续。

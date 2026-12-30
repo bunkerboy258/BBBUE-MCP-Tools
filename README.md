@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `turn_pack`（按真实 `Root_Motion` 烘焙 Lyra 标准 `RemainingTurnYaw`、`TurnYawWeight`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*` 曲线并更新运动集各姿态离散 `Turns` 表）；同步支持 `TurnInPlace` 双缓冲 `SequenceEvaluator` 主图构图。
+
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `input_gait`（创建 `IA_Walk`、清理 `IMC_Default` 蹲伏左 Ctrl 冲突并绑定控制器 `WalkAction`）与 `sprint_pack`（批量重定向冲刺循环/弧线/转身起步/急停、按真实 `Root_Motion` 烘焙全套运行曲线并写入 `Sprint` 与 `SpeedScale`）。
 
 2026-12-30 [角色动作](Docs/BBBAnimationGraphMCP.md) 扩展 UE 5.9 地面与空中状态机生成、瞄准偏移采样、运动集写入和蒙太奇制作。MMC 的七个动画蓝图已编译和保存。重启后回读主图与基础层、运动集 961 项配置及 441 个相关包的依赖，未发现差异或缺失。未做 PIE 和联机验收。

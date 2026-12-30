@@ -862,9 +862,8 @@ def _sprint_pack(asset, row):
         turn_texts = []
         for t in sprint_cfg.get('turning_starts', []):
             clip_ref = _obj_ref(t['clip'])
-            cont = 'True' if t.get('continuous', False) else 'False'
             settle = float(t.get('settle_time', 0.0))
-            turn_texts.append(f'(Angle={float(t["angle"]):.4f},Clip="{clip_ref}",bContinuous={cont},SettleTime={settle:.4f})')
+            turn_texts.append(f'(Angle={float(t["angle"]):.4f},Clip="{clip_ref}",SettleTime={settle:.4f})')
 
         parts = [f'Directions=({",".join(dir_texts)})', f'TurningStarts=({",".join(turn_texts)})']
         if sprint_cfg.get('curve_left'):
@@ -895,6 +894,222 @@ def _sprint_pack(asset, row):
         'sprint_directions': len(actual_dirs),
         'sprint_turning_starts': len(actual_turns),
     }
+
+
+def _bake_turn_clip(seq, row, compression=None):
+    """按真实 Root_Motion 根骨旋转烘焙 Lyra 标准 RemainingTurnYaw / TurnYawWeight / DisableLock / FootSpeed / Ball 曲线。"""
+    angle = float(row['angle'])
+    model = seq.data_model_interface
+    keys_count = model.get_number_of_keys()
+    frames = max(keys_count - 1, 1)
+    duration = max(seq.get_play_length(), 1e-4)
+    dt = duration / frames
+
+    seq.set_editor_properties({
+        'enable_root_motion': False,
+        'force_root_lock': True,
+        'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
+        'loop': False,
+    })
+    if compression is not None:
+        seq.set_editor_property('curve_compression_settings', compression)
+
+    motion_path = row.get('motion')
+    motion_seq = _load(motion_path, unreal.AnimSequence) if motion_path else None
+    track = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(motion_seq, 'root') if motion_seq else []
+
+    if track and len(track) >= 2:
+        raw_yaws = _unwrap_root_yaw_deg(track)
+        end_yaw = raw_yaws[-1]
+        sign = 1.0 if (angle == 0.0 or end_yaw * angle >= 0.0) else -1.0
+        signed = [sign * y for y in raw_yaws]
+        yaws = []
+        for i in range(frames + 1):
+            k = i * (len(signed) - 1) / frames
+            j = min(int(k), len(signed) - 2)
+            yaws.append(signed[j] + (signed[j + 1] - signed[j]) * (k - j))
+    else:
+        # 无独立 Root_Motion 源时回退读取既有 TurnYaw 或 RemainingTurnYaw 曲线
+        existing = {str(n).casefold(): str(n) for n in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)}
+        if 'remainingturnyaw' in existing:
+            _, vals = A.get_float_keys(seq, existing['remainingturnyaw'])
+            if len(vals) >= 2:
+                yaws = []
+                for i in range(frames + 1):
+                    k = i * (len(vals) - 1) / frames
+                    j = min(int(k), len(vals) - 2)
+                    v = float(vals[j] + (vals[j + 1] - vals[j]) * (k - j))
+                    yaws.append(angle - v)
+            else:
+                yaws = [angle * i / frames for i in range(frames + 1)]
+        elif 'turnyaw' in existing:
+            _, vals = A.get_float_keys(seq, existing['turnyaw'])
+            if len(vals) >= 2:
+                yaws = []
+                for i in range(frames + 1):
+                    k = i * (len(vals) - 1) / frames
+                    j = min(int(k), len(vals) - 2)
+                    yaws.append(float(vals[j] + (vals[j + 1] - vals[j]) * (k - j)))
+            else:
+                yaws = [angle * i / frames for i in range(frames + 1)]
+        else:
+            raise RuntimeError('转身序列缺少 Root_Motion 源及既有偏航曲线 ' + seq.get_name())
+
+    final_yaw = yaws[-1]
+    if abs(final_yaw) < 10.0:
+        raise RuntimeError(f'转身根骨偏航角异常 {seq.get_name()} final={final_yaw:.2f}')
+
+    # Lyra RemainingTurnYaw：右转 +Angle -> 0，左转 -Angle -> 0，单调收敛避免反冲
+    rem = []
+    for y in yaws:
+        r = final_yaw - y
+        if angle > 0.0:
+            r = max(0.0, r)
+        elif angle < 0.0:
+            r = min(0.0, r)
+        rem.append(r)
+    rem[-1] = 0.0
+    # 单调清理：从后往前不增（右转）或不减（左转），消除动捕微抖引起的回退
+    if angle > 0.0:
+        for i in range(frames - 1, -1, -1):
+            if rem[i] < rem[i + 1]:
+                rem[i] = rem[i + 1]
+    elif angle < 0.0:
+        for i in range(frames - 1, -1, -1):
+            if rem[i] > rem[i + 1]:
+                rem[i] = rem[i + 1]
+
+    options = unreal.AnimPoseEvaluationOptions()
+    options.evaluation_type = unreal.AnimDataEvalType.RAW
+    options.should_retarget = False
+
+    ball_rel = [[], []]
+    world_balls = [[], []]
+    foot_z = [[], []]
+    for i in range(frames + 1):
+        pose = seq.get_anim_pose_at_frame(i, options)
+        def _pos(name):
+            return pose.get_bone_pose(name, unreal.AnimPoseSpaces.WORLD).translation
+        pelvis = _pos('pelvis')
+        root = _pos('root')
+        rad = math.radians(yaws[i])
+        cs, sn = math.cos(rad), math.sin(rad)
+        for side_i, (bname, fname) in enumerate((('ball_l', 'foot_l'), ('ball_r', 'foot_r'))):
+            bp = _pos(bname)
+            fp = _pos(fname)
+            ball_rel[side_i].append((bp.x - pelvis.x, bp.y - pelvis.y, bp.z - pelvis.z))
+            rx, ry, rz = bp.x - root.x, bp.y - root.y, bp.z - root.z
+            world_balls[side_i].append((cs * rx - sn * ry, sn * rx + cs * ry, rz))
+            foot_z[side_i].append(fp.z - root.z)
+
+    speeds = [[], []]
+    for side_i in range(2):
+        wb = world_balls[side_i]
+        for i in range(frames + 1):
+            l_i, r_i = max(0, i - 1), min(frames, i + 1)
+            dist = math.dist(wb[r_i], wb[l_i])
+            speeds[side_i].append(dist / max((r_i - l_i) * dt, 1e-4))
+
+    disable_lock = [[], []]
+    for side_i in range(2):
+        min_z = min(foot_z[side_i])
+        raw_unlock = [
+            1.0 if (speeds[side_i][i] > 20.0 or (foot_z[side_i][i] - min_z) > 2.0) else 0.0
+            for i in range(frames + 1)
+        ]
+        # 前后扩 1 帧安全裕量，确保抬脚前提前释放 FootPlacement 锁脚
+        padded = []
+        for i in range(frames + 1):
+            val = max(raw_unlock[max(0, i - 1)], raw_unlock[i], raw_unlock[min(frames, i + 1)])
+            padded.append(val)
+        disable_lock[side_i] = padded
+
+    settle_idx = frames
+    for i in range(int(frames * 0.35), frames + 1):
+        if abs(rem[i]) < 1.5 and speeds[0][i] < 24.0 and speeds[1][i] < 24.0:
+            settle_idx = min(frames, i + max(1, int(round(0.06 / dt))))
+            break
+    settle_time = duration * settle_idx / frames
+
+    turn_gate = [1.0 if (i * dt >= 0.12 and i <= settle_idx) else 0.0 for i in range(frames + 1)]
+
+    seq.controller.open_bracket('烘焙 Lyra 原地转身标准曲线', False)
+    try:
+        _curve(seq, 'RemainingTurnYaw', rem)
+        _curve(seq, 'TurnYawWeight', [1.0, 1.0])
+        _curve(seq, 'TurnYaw', [final_yaw - r for r in rem])
+        _curve(seq, 'TurnGate', turn_gate)
+        _curve(seq, 'FootSpeed_L', speeds[0])
+        _curve(seq, 'FootSpeed_R', speeds[1])
+        _curve(seq, 'DisableLock_L', disable_lock[0])
+        _curve(seq, 'DisableLock_R', disable_lock[1])
+        for path, side in zip(ball_rel, ('L', 'R')):
+            for axis_i, axis_name in enumerate('XYZ'):
+                _curve(seq, 'Ball' + side + axis_name, [pt[axis_i] for pt in path])
+        if 'carry_grip' in row:
+            cg = float(row['carry_grip'])
+            _curve(seq, 'CarryGrip', [cg, cg])
+    finally:
+        seq.controller.close_bracket(False)
+
+    if not E.save_loaded_asset(seq, False):
+        raise RuntimeError('转身序列保存失败 ' + seq.get_path_name())
+    return {
+        'asset': seq.get_path_name().split('.')[0],
+        'angle': angle,
+        'measured_yaw': round(final_yaw, 2),
+        'rem_start': round(rem[0], 2),
+        'rem_end': round(rem[-1], 2),
+        'settle_time': round(settle_time, 3),
+        'length': round(duration, 3),
+    }
+
+
+def _turn_pack(asset, row):
+    """批量烘焙原地转身 Lyra 曲线并更新运动集各姿态的 Turns 离散表（清理旧连续循环项）。"""
+    compression = _load(row['compression'], unreal.AnimCurveCompressionSettings) if row.get('compression') else None
+    baked = {}
+    for clip_row in row.get('bake_clips', []):
+        seq = _load(clip_row['asset'], unreal.AnimSequence)
+        baked[clip_row['asset']] = _bake_turn_clip(seq, clip_row, compression)
+
+    posture_counts = {}
+    for posture_prop, entries in row.get('postures', {}).items():
+        posture_struct = asset.get_editor_property(posture_prop)
+        turn_texts = []
+        for item in entries:
+            clip_obj = _load(item['clip'], unreal.AnimSequence)
+            settle = float(item.get('settle_time') or baked.get(item['clip'], {}).get('settle_time', 0.0))
+            turn_texts.append(f'(Angle={float(item["angle"]):.4f},Clip="{clip_obj.get_path_name()}",SettleTime={settle:.4f})')
+        # 仅重写 Turns 字段，保留该姿态其余字段（Idle/Alternate/Fidgets/ChangeGrip/ChangeHeight/View）
+        exported = posture_struct.export_text()
+        import re as _re
+        turns_kv = f'Turns=({",".join(turn_texts)})'
+        if 'Turns=(' in exported:
+            # 替换顶层 Turns=(...) 段
+            start = exported.index('Turns=(')
+            depth = 0
+            end = start + len('Turns=')
+            for pos in range(end, len(exported)):
+                ch = exported[pos]
+                if ch == '(':
+                    depth += 1
+                elif ch == ')':
+                    depth -= 1
+                    if depth == 0:
+                        end = pos + 1
+                        break
+            updated = exported[:start] + turns_kv + exported[end:]
+        else:
+            updated = exported[:-1] + (',' if len(exported) > 2 else '') + turns_kv + ')'
+        posture_struct.import_text(updated)
+        asset.set_editor_property(posture_prop, posture_struct)
+        actual_turns = list(asset.get_editor_property(posture_prop).get_editor_property('turns'))
+        if len(actual_turns) != len(entries):
+            raise RuntimeError(f'{posture_prop}.Turns 回读数量不符: {len(actual_turns)} vs {len(entries)}')
+        posture_counts[posture_prop] = len(actual_turns)
+
+    return {'baked': list(baked.values()), 'postures': posture_counts}
 
 
 def run(paths, recipe):
@@ -955,6 +1170,8 @@ def run(paths, recipe):
             report = _configure_set(obj, row)
         elif action == 'sprint_pack' and isinstance(obj, unreal.DataAsset):
             report = _sprint_pack(obj, row)
+        elif action == 'turn_pack' and isinstance(obj, unreal.DataAsset):
+            report = _turn_pack(obj, row)
         elif action == 'aim':
             samples = [_load(p, unreal.AnimSequence) for p in row['samples']]
             points = row.get('points')
