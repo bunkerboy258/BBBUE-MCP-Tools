@@ -1371,9 +1371,9 @@ class BBBAnimationGraphToolset(unreal.ToolsetDefinition):
     def author_grounded_animation(asset_paths: list[str], recipe_json: str) -> str:
         """
         /**
-         * @param asset_paths 自有地面动画包列表 每批最多三十二个
-         * @param recipe_json action 为 clip set aim graph 之一 rows 顺序对应目标
-         * @return 各包保存与曲线 样本 动画集或图表编译回读
+         * @param asset_paths 自有动画包列表 每批最多三十二个
+         * @param recipe_json action 为 sequence montage profile clip set aim graph 或 biomechanics. rows 顺序对应目标
+         * @return 各包保存与曲线 样本 动作时序 运动集或图表编译回读
          */
         """
         import BBBGroundedAnimation

@@ -279,6 +279,170 @@ def _clip(seq, row):
     return {'frames': frames, 'mode': mode, 'plants': [sum(v < 55 for v in side) for side in speeds], 'support': [peak, trough], 'distance': [round(distance[0], 2), round(distance[-1], 2)] if distance else []}
 
 
+def _motion_sequence(seq, row):
+    """把动作探针输出写入独立的正式序列 可按时间采样校正根骨直系轨道。"""
+    source = _load(row.get('source', seq.get_path_name()), unreal.AnimSequence)
+    if seq.get_skeleton() != source.get_skeleton():
+        raise RuntimeError('原片与目标骨架不同')
+    curves = row.get('curves', {})
+    if any(not name or len(samples) < 2 or not all(math.isfinite(v) for v in samples)
+           for name, samples in curves.items()):
+        raise RuntimeError('曲线名或采样不是有效数值')
+    frames = source.data_model_interface.get_number_of_keys()
+    key = row.get('hold_frame')
+    if key is not None and (not isinstance(key, int) or not 0 <= key < frames or seq == source):
+        raise RuntimeError('固定姿势需要独立目标与有效帧')
+    correction = row.get('yaw_correction')
+    if any(not label or not 0.0 <= fraction < 1.0 for label, fraction in row.get('markers', [])):
+        raise RuntimeError('接触标记需要名称和一个周期内的相位')
+    if correction is not None and (key is not None or seq == source or len(correction) != frames or not all(math.isfinite(v) for v in correction)):
+        raise RuntimeError('骨盆校正必须由原片逐帧生成')
+    if row.get('in_place', True):
+        seq.set_editor_properties({'enable_root_motion': False, 'force_root_lock': True,
+                                   'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
+                                   'loop': bool(row.get('loop'))})
+    if row.get('base'):
+        base = _load(row['base'], unreal.AnimSequence)
+        if base == seq or base.get_skeleton() != seq.get_skeleton():
+            raise RuntimeError('加法基准必须是同骨架的独立序列')
+        kind = (unreal.AdditiveAnimationType.AAT_LOCAL_SPACE_BASE if row.get('local_space')
+                else unreal.AdditiveAnimationType.AAT_ROTATION_OFFSET_MESH_SPACE)
+        seq.set_editor_properties({'ref_pose_seq': base, 'ref_frame_index': 0,
+                                   'ref_pose_type': unreal.AdditiveBasePoseType.ABPT_ANIM_FRAME,
+                                   'additive_anim_type': kind})
+    if row.get('compression'):
+        seq.set_editor_property('curve_compression_settings', _load(row['compression'], unreal.AnimCurveCompressionSettings))
+    ctrl = seq.controller
+    ctrl.open_bracket('写入动作采样与接触数据', False)
+    try:
+        if key is not None or correction:
+            bones = list(source.data_model_interface.get_bone_track_names())
+            if key is not None:
+                ctrl.set_number_of_frames(unreal.FrameNumber(value=1), False)
+            for bone in bones:
+                # 修正去根后仍存在的身体转角 骨架的多个根级子树使用同一份变换
+                if correction and str(bone) not in row.get('root_children', ('pelvis', 'ik_foot_root', 'ik_hand_root')):
+                    continue
+                keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, bone)
+                if len(keys) != frames:
+                    raise RuntimeError('源骨轨采样数异常 ' + str(bone))
+                if key is not None:
+                    keys = [keys[key], keys[key]]
+                positions = [v.translation for v in keys]
+                rotations = [v.rotation for v in keys]
+                if correction:
+                    for i, angle in enumerate(correction):
+                        yaw = math.radians(angle)
+                        c, s = math.cos(yaw), math.sin(yaw)
+                        v, q = positions[i], rotations[i]
+                        positions[i] = unreal.Vector(c*v.x - s*v.y, s*v.x + c*v.y, v.z)
+                        a, b = math.sin(yaw / 2), math.cos(yaw / 2)
+                        rotations[i] = unreal.Quat(b*q.x - a*q.y, b*q.y + a*q.x, b*q.z + a*q.w, b*q.w - a*q.z)
+                if not ctrl.set_bone_track_keys(bone, positions, rotations, [v.scale3d for v in keys], False):
+                    raise RuntimeError('骨轨写入失败 ' + str(bone))
+        for name, samples in curves.items():
+            _curve(seq, name, samples)
+    finally:
+        ctrl.close_bracket(False)
+    if 'markers' in row:
+        names = {str(name) for name in A.get_animation_notify_track_names(seq)}
+        if 'Support' in names:
+            A.remove_animation_notify_track(seq, 'Support')
+        A.add_animation_notify_track(seq, 'Support')
+        for label, fraction in row['markers']:
+            A.add_animation_sync_marker(seq, label, seq.get_play_length()*fraction, 'Support')
+        if len(A.get_animation_sync_markers(seq)) < len(row['markers']):
+            raise RuntimeError('接触标记回读失败')
+    if key is not None and seq.data_model_interface.get_number_of_keys() != 2:
+        raise RuntimeError('冲量姿势长度错误')
+    if row.get('base') and seq.get_editor_property('ref_pose_seq') != base:
+        raise RuntimeError('加法基准回读失败')
+    existing = {str(n).casefold() for n in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)}
+    if any(n.casefold() not in existing for n in curves):
+        raise RuntimeError('动作曲线回读失败')
+    return {'curves': len(curves), 'markers': len(A.get_animation_sync_markers(seq)),
+            'keys': seq.data_model_interface.get_number_of_keys(), 'length': seq.get_play_length()}
+
+
+def _motion_montage(obj, row):
+    """按真实接触时刻重排一个槽位的片段 复用模板中的声音和显示通知实例。"""
+    seq = _load(row['sequence'], unreal.AnimSequence)
+    if obj.get_skeleton() != seq.get_skeleton():
+        raise RuntimeError('蒙太奇与片段骨架不同')
+    slot = str(row['slot'])
+    slots = list(obj.get_editor_property('slot_anim_tracks'))
+    if len(slots) != 1 or str(slots[0].get_editor_property('slot_name')) != slot:
+        raise RuntimeError('需要匹配的单一槽位模板')
+    anchors = row.get('anchors', [[0.0, 0.0], [seq.get_play_length(), seq.get_play_length()]])
+    if (len(anchors) < 2 or anchors[0] != [0, 0] or abs(anchors[-1][0] - seq.get_play_length()) > 0.0001
+            or any(not math.isfinite(x) for point in anchors for x in point)
+            or any(b[0] <= a[0] or b[1] <= a[1] for a, b in zip(anchors, anchors[1:]))):
+        raise RuntimeError('时间锚点必须覆盖原片并严格递增')
+    starts, ends, rates = [], [], []
+    for a, b in zip(anchors, anchors[1:]):
+        starts.append(a[0])
+        ends.append(b[0])
+        rates.append((b[0] - a[0]) / (b[1] - a[1]))
+    length = anchors[-1][1]
+    tracks = list(A.get_animation_notify_track_names(obj))
+    retain = []
+    for name, timings in row.get('retain', {}).items():
+        events = list(A.get_animation_notify_events_for_track(obj, name))
+        if len(events) != len(timings):
+            raise RuntimeError('通知数量与模板不符 ' + name)
+        for event, times in zip(events, timings):
+            state = event.get_editor_property('notify_state_class')
+            notify = state or event.get_editor_property('notify')
+            if (not notify or len(times) != (2 if state else 1) or not all(math.isfinite(t) for t in times)
+                    or (state and times[-1] <= times[0]) or times[0] < 0 or times[-1] > length + 0.00001):
+                raise RuntimeError('模板通知无效 ' + name)
+            retain.append((name, times, notify, state is not None))
+    additions = []
+    for name, class_path, start, end in row.get('states', []):
+        if not class_path.startswith('/Script/ABBB_Evac.') or not 0 <= start < end <= length + 0.00001:
+            raise RuntimeError('动作通知类型或区间无效')
+        notify_class = unreal.load_class(None, class_path)
+        if not notify_class:
+            raise RuntimeError('动作通知类不存在 ' + class_path)
+        additions.append((name, notify_class, start, end))
+    for name in tracks:
+        A.remove_animation_notify_events_by_track(obj, name)
+    result = json.loads(unreal.BBBAssetRepairEditorLibrary.configure_action_montage(
+        obj, [seq]*len(starts), starts, ends, rates, -1, float(row.get('in', 0.1)), float(row.get('out', 0.08))))
+    if not result.get('success') or abs(obj.get_play_length()-length) > 0.0001:
+        raise RuntimeError('动作时间轴写入失败 ' + str(result))
+    obj.set_editor_property('blend_out_trigger_time', 0.0)
+    wanted = set(row.get('retain', {})) | {a[0] for a in additions}
+    for name in tracks:
+        if str(name) not in wanted and str(name) != '1':
+            A.remove_animation_notify_track(obj, name)
+    existing = {str(t) for t in A.get_animation_notify_track_names(obj)}
+    for name in sorted(wanted - existing):
+        A.add_animation_notify_track(obj, name)
+    for name, times, notify, is_state in retain:
+        if is_state:
+            A.add_animation_notify_state_event_object(obj, times[0], times[1]-times[0], notify, name)
+        else:
+            A.add_animation_notify_event_object(obj, times[0], notify, name)
+    for name, notify_class, start, end in additions:
+        A.add_animation_notify_state_event(obj, name, start, end-start, notify_class)
+    for name, _, notify, _ in retain:
+        if not unreal.BBBBlueprintEditorLibrary.set_animation_notify_instance_track(obj, notify, name):
+            raise RuntimeError('通知轨道分配失败 ' + name)
+    for name in wanted:
+        count = sum(t == name for t, _, _, _ in retain + additions)
+        if len(A.get_animation_notify_events_for_track(obj, name)) != count:
+            raise RuntimeError('通知轨道回读不一致 ' + name)
+    result = json.loads(unreal.BBBHandPoseLayerEditorLibrary.inspect_animation_notify_timing(obj))['events']
+    expected = sorted([(t[0], t[-1]) for _, t, _, _ in retain] + [(s, e) for _, _, s, e in additions])
+    actual = sorted((ev['nativeTriggerTime'], ev['nativeEndTriggerTime'] if ev['nativeDuration'] > 0.0 else ev['nativeTriggerTime'])
+                    for ev in result)
+    if len(actual) != len(expected) or any(abs(a-c) > 0.002 or abs(b-d) > 0.002
+                                            for (a, b), (c, d) in zip(actual, expected)):
+        raise RuntimeError('动作通知回读不一致 ' + str((expected, actual)))
+    return {'slot': slot, 'segments': len(starts), 'length': obj.get_play_length(), 'events': actual}
+
+
 def _configure_set(asset, row):
     expected = {}
     for name, value in row['fields'].items():
@@ -334,14 +498,36 @@ def run(paths, recipe):
             return unreal.BBBBiomechanicsRecorder.stop_recording_and_analyze()
         return unreal.BBBBiomechanicsRecorder.get_recording_status()
     existing = [_load(p, unreal.Object) if E.does_asset_exist(p) else None for p in paths]
-    if action != 'aim' and not all(existing):
+    if action not in ('aim', 'sequence', 'montage', 'profile') and not all(existing):
         raise RuntimeError("目标不存在 " + str([p for p, obj in zip(paths, existing) if not obj]))
     require_asset_write([v for v in existing if v], [p for p, obj in zip(paths, existing) if not obj])
     result = []
     for path, obj, row in zip(paths, existing, rows):
+        if not obj and action in ('sequence', 'montage', 'profile'):
+            source = row.get('template' if action != 'sequence' else 'source')
+            if not source or not source.startswith('/Game/_Project/'):
+                raise RuntimeError('要求显式的自有来源')
+            kind = {'sequence': unreal.AnimSequence, 'montage': unreal.AnimMontage, 'profile': unreal.DataAsset}[action]
+            _load(source, kind)
+            obj = E.duplicate_asset(source, path)
+            if not isinstance(obj, kind):
+                raise RuntimeError('目标复制失败 ' + path)
         if obj:
             obj.modify()
-        if action == 'clip' and isinstance(obj, unreal.AnimSequence):
+        if action == 'sequence' and isinstance(obj, unreal.AnimSequence):
+            report = _motion_sequence(obj, row)
+        elif action == 'montage' and isinstance(obj, unreal.AnimMontage):
+            report = _motion_montage(obj, row)
+        elif action == 'profile' and isinstance(obj, unreal.DataAsset):
+            from BBBGenericEditorToolset import _materialize_property_value, _serialize_value
+            fields = {name: _materialize_property_value(value) for name, value in row['properties'].items()}
+            expected = _serialize_value(fields)
+            obj.set_editor_properties(fields)
+            for name, value in expected.items():
+                if _serialize_value(obj.get_editor_property(name)) != value:
+                    raise RuntimeError('运动集字段回读不一致 ' + name)
+            report = {'fields': len(fields)}
+        elif action == 'clip' and isinstance(obj, unreal.AnimSequence):
             report = _clip(obj, row)
             if row.get('foot_pose') and row['mode'] != 'feet':
                 report.update(_foot_pose(obj))
@@ -349,14 +535,23 @@ def run(paths, recipe):
             report = _configure_set(obj, row)
         elif action == 'aim':
             samples = [_load(p, unreal.AnimSequence) for p in row['samples']]
-            if len(samples) not in (9, 15):
+            points = row.get('points')
+            if points and (len(points) != len(samples) or len(points) < 3 or len(set(map(tuple, points))) != len(points)
+                           or any(len(point) != 2 or any(not -90.0 <= v <= 90.0 for v in point) for point in points)):
+                raise RuntimeError('瞄准坐标必须在 90 度内且与样本一一对应')
+            if not points and len(samples) not in (9, 15):
                 raise RuntimeError("网格必须为三行三列或三行五列")
             if not obj:
                 factory = unreal.AimOffsetBlendSpaceFactoryNew()
                 factory.set_editor_property('target_skeleton', samples[0].get_editor_property('skeleton'))
                 folder, name = path.rsplit('/', 1)
                 obj = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.AimOffsetBlendSpace, factory)
-            if not unreal.BBBAnimationGraphEditorLibrary.configure_aim_offset9_way(obj, samples):
+            if points:
+                ok = unreal.BBBAnimationGraphEditorLibrary.configure_aim_offset_samples(
+                    obj, samples, [unreal.Vector(x, y, 0) for x, y in points])
+            else:
+                ok = unreal.BBBAnimationGraphEditorLibrary.configure_aim_offset9_way(obj, samples)
+            if not ok:
                 raise RuntimeError("瞄准偏移网格写入失败")
             if len(obj.get_editor_property('sample_data')) != len(samples):
                 raise RuntimeError("瞄准偏移样本数错误")
