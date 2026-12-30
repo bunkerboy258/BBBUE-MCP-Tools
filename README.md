@@ -1,5 +1,7 @@
 # BBBUE MCP Tools
 
+2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `strip_curves` 批量清理废弃曲线，`turn_pack` 改用倒序扫描计算真实双脚落稳 `settle_time`；移除废弃 `move_split_recoil_to_layers` 与 `HeadPoseCorrection` 文档，主图在 `FootPlacement` 前接入 `Motion.FootUnlock` 统一解脚锁并自动清理旧头部驱动层与 `neck_01` 后坐力排除项。
+
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `turn_pack`（按真实 `Root_Motion` 烘焙 Lyra 标准 `RemainingTurnYaw`、`TurnYawWeight`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*` 曲线并更新运动集各姿态离散 `Turns` 表）；同步支持 `TurnInPlace` 双缓冲 `SequenceEvaluator` 主图构图。
 
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `input_gait`（创建 `IA_Walk`、清理 `IMC_Default` 蹲伏左 Ctrl 冲突并绑定控制器 `WalkAction`）与 `sprint_pack`（批量重定向冲刺循环/弧线/转身起步/急停、按真实 `Root_Motion` 烘焙全套运行曲线并写入 `Sprint` 与 `SpeedScale`）。

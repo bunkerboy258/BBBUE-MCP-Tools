@@ -14,6 +14,12 @@ def _load(path, kind):
     return value
 
 
+def _remove_curve(seq, name):
+    identifier = unreal.AnimationCurveIdentifier()
+    identifier.set_curve_identifier(name, unreal.RawCurveTrackTypes.RCT_FLOAT)
+    return bool(seq.controller.remove_curve(identifier, False))
+
+
 def _curve(seq, name, values):
     identifier = unreal.AnimationCurveIdentifier()
     identifier.set_curve_identifier(name, unreal.RawCurveTrackTypes.RCT_FLOAT)
@@ -1024,17 +1030,23 @@ def _bake_turn_clip(seq, row, compression=None):
             padded.append(val)
         disable_lock[side_i] = padded
 
-    settle_idx = frames
-    for i in range(int(frames * 0.35), frames + 1):
-        if abs(rem[i]) < 1.5 and speeds[0][i] < 24.0 and speeds[1][i] < 24.0:
-            settle_idx = min(frames, i + max(1, int(round(0.06 / dt))))
+    # 倒序扫描定位最后一次根旋转或双脚移动结束后的真实站稳帧，防止在两步之间的短暂停顿提前截断
+    last_active = int(frames * 0.35)
+    for i in range(frames, int(frames * 0.25) - 1, -1):
+        if abs(rem[i]) > 1.5 or speeds[0][i] > 20.0 or speeds[1][i] > 20.0:
+            last_active = i
             break
+    settle_idx = min(frames, last_active + max(1, int(round(0.06 / dt))))
     settle_time = duration * settle_idx / frames
 
     turn_gate = [1.0 if (i * dt >= 0.12 and i <= settle_idx) else 0.0 for i in range(frames + 1)]
 
     seq.controller.open_bracket('烘焙 Lyra 原地转身标准曲线', False)
     try:
+        # 顺手清理旧头部驱动方案残留的 DisableHeadLook 曲线
+        for cname in list(A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)):
+            if str(cname).casefold() == 'disableheadlook':
+                _remove_curve(seq, str(cname))
         _curve(seq, 'RemainingTurnYaw', rem)
         _curve(seq, 'TurnYawWeight', [1.0, 1.0])
         _curve(seq, 'TurnYaw', [final_yaw - r for r in rem])
@@ -1112,6 +1124,63 @@ def _turn_pack(asset, row):
     return {'baked': list(baked.values()), 'postures': posture_counts}
 
 
+def _strip_curves(row):
+    """按目录或资产列表批量移除指定浮点曲线并保存回读验证。"""
+    targets = {str(n).casefold() for n in row.get('curve_names', []) if str(n).strip()}
+    if not targets:
+        raise RuntimeError('strip_curves 要求提供非空 curve_names')
+    asset_paths = list(row.get('assets', []))
+    folder = row.get('folder')
+    if folder:
+        folder = str(folder).rstrip('/')
+        if not folder.startswith('/Game/_Project/'):
+            raise RuntimeError('strip_curves 只接受 /Game/_Project/ 目录')
+        for p in E.list_assets(folder, recursive=True, include_folder=False):
+            pkg = p.split('.')[0]
+            if pkg not in asset_paths:
+                asset_paths.append(pkg)
+    scanned = 0
+    modified = 0
+    removed_total = 0
+    failed = []
+    for pkg in asset_paths:
+        if not pkg.startswith('/Game/_Project/'):
+            continue
+        asset_data = E.find_asset_data(pkg)
+        if not asset_data or not asset_data.is_valid():
+            continue
+        cls_name = str(asset_data.asset_class_path.asset_name)
+        if cls_name != 'AnimSequence':
+            continue
+        seq = unreal.load_asset(pkg)
+        if not isinstance(seq, unreal.AnimSequence):
+            continue
+        scanned += 1
+        existing = [str(c) for c in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)]
+        matched = [c for c in existing if c.casefold() in targets]
+        if not matched:
+            continue
+        seq.modify()
+        seq.controller.open_bracket('批量清理废弃动画曲线', False)
+        try:
+            for cname in matched:
+                if _remove_curve(seq, cname):
+                    removed_total += 1
+        finally:
+            seq.controller.close_bracket(False)
+        after = [str(c) for c in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)]
+        if any(c.casefold() in targets for c in after):
+            failed.append(pkg)
+            continue
+        if not E.save_loaded_asset(seq, False):
+            failed.append(pkg)
+            continue
+        modified += 1
+    if failed:
+        raise RuntimeError(f'strip_curves 保存或回读失败 ({len(failed)}): {failed[:5]}')
+    return {'scanned': scanned, 'modified': modified, 'removed_curves': removed_total}
+
+
 def run(paths, recipe):
     """根据显式的目标列表写入并验证地面动画 不推断输出包名。"""
     paths = [str(p) for p in paths]
@@ -1132,6 +1201,8 @@ def run(paths, recipe):
         return unreal.BBBBiomechanicsRecorder.get_recording_status()
     if action == 'input_gait':
         return json.dumps({'verified': [_input_gait(row) for row in rows]}, ensure_ascii=False)
+    if action == 'strip_curves':
+        return json.dumps({'verified': [_strip_curves(row) for row in rows]}, ensure_ascii=False)
     existing = [_load(p, unreal.Object) if E.does_asset_exist(p) else None for p in paths]
     if action not in ('aim', 'sequence', 'montage', 'profile') and not all(existing):
         raise RuntimeError("目标不存在 " + str([p for p, obj in zip(paths, existing) if not obj]))

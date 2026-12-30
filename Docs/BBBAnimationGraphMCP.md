@@ -89,12 +89,6 @@
 
 移动周期保存原动画长度。`PlaybackRate` 默认为 1 并限制在 0.8 到 1.2。普通移动按三种风格分别配置 PatrolSpeed WalkSpeed WalkerChaseWalkSpeed RunSpeed SprintSpeed 与 SlowWalkSampleSpeed 向量。可通过现有 `animation_finish.configure_speed_blend` 原位重建速度采样并刷新缓存。
 
-## 角色后坐力分层
-
-`animation.move_split_recoil_to_layers(main_path, base_path, dry_run=true)` 检查角色主图中已有的两段固定采样后坐力。正式应用将身体叠加迁入 `FullBody_SkeletalControls` 的枪口瞄准之前，并在角色主蓝图创建本地 `HeadPoseCorrection` 层，在前臂控制之后依次执行头部跟瞄和头部后坐力。
-
-先运行默认预检，确认两份资产与原节点标识，再以 `dry_run=false` 应用。调用需要原生 `BBBBlueprintEditorLibrary.create_local_animation_layer`。两份蓝图均编译通过后才保存。存在额外消费者、非预期资源读取或新层重名时拒绝迁移。
-
 ## 地面动作制作
 
 `animation_graph.author_grounded_animation(asset_paths, recipe)` 只在编辑状态工作。目标为明确自有包名数组。每批 1 至 32 个。recipe.rows 与目标逐项对应。每次只执行一种 recipe.action。重定向使用已有 retarget.retarget_sequences。
@@ -109,6 +103,7 @@
 - `graph` 调用项目编辑器的 `ConfigureGroundedGraph`。主图 `layer=false` 要求现有 LocomotionStateMachine 内含 Grounded 与 Airborne。地面有 Idle、Start、Cycle、Stop、Stance、TurnInPlace，空中有 JumpStart、FallLoop、Land。工具重建内部姿势、入口别名和惯性化规则，绑定线程安全更新的 Motion、脚底曲线、观察偏移以及单次缓存的武器槽。空中换枪姿沿用主动作的双腿与足部曲线。务必先核对目标布局。`layer=true` 绑定共享装备层的手腕、左手和瞄准控制。`compile_only=true` 只编译保存。编译须得到 BS_UpToDate。
 - `input_gait` 创建或更新 `IA_Walk`（Bool）、从 `IMC_Default` 移除 `IA_Crouch` 的 `LeftControl` 映射并写入 `IA_Walk -> LeftControl`，然后更新 `BBBPlayerController` 的 `PlayerInputSystem.Config.WalkAction` 并编译保存回读。
 - `sprint_pack` 针对已有 `UBBBLocomotionAnimSet`，批量重定向缺失的冲刺序列（循环、左右弧线、转身冲刺起步、双脚急停），从 `Root_Motion` 原片测算实速/弧线角速度并烘焙 `Ball*`、`FootSpeed_L/R`、`FootPhaseX/Y`、`Distance`、`BrakeWindow`、`TurnYaw`、`CarryGrip` 与 `Support` 同步标记，最后写入 `Sprint` 与 `SpeedScale` 并保存回读。
-- `turn_pack` 针对已有 `UBBBLocomotionAnimSet`，按真实 `Root_Motion` 批量烘焙 Lyra 标准原地转身曲线（单调 `RemainingTurnYaw`、`TurnYawWeight`、`TurnGate`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*`），自动回读 `SettleTime` 并更新各姿态 `Turns` 离散表（不改姿态其余字段）。
+- `turn_pack` 针对已有 `UBBBLocomotionAnimSet`，按真实 `Root_Motion` 批量烘焙 Lyra 标准原地转身曲线（单调 `RemainingTurnYaw`、`TurnYawWeight`、`TurnGate`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*`，顺手移除废弃 `DisableHeadLook` 曲线），倒序扫描完整落脚后的真实 `SettleTime` 并更新各姿态 `Turns` 离散表（不改姿态其余字段）。主图 `TurnInPlace` 使用双缓冲 `SequenceEvaluator` + 惯性化 `BlendListByBool`，并在 `FootPlacement` 前接入 `ModifyCurve(DisableLock_L/R = Motion.FootUnlock)`，自动清理旧 `HeadPoseCorrection` 层与 `Get_HeadLookAlpha`。
+- `strip_curves` 按 `/Game/_Project/` 目录或显式资产列表批量移除指定废弃浮点曲线（如 `DisableHeadLook`），保存并逐条回读验证。
 
 每批检查 `saved` 与 `verified`，再按包回读属性、曲线、通知或蓝图连线。已有目标在多包操作失败时可能已部分保存，先回读首个失败包再继续。
