@@ -1294,7 +1294,7 @@ def _bake_jump_clip(source_path, target_path, shouldered, compression=None, max_
     finally:
         ctrl.close_bracket(False)
 
-    _foot_pose(seq)
+    _jump_channels(seq)
     if seq.data_model_interface.get_number_of_keys() != count:
         raise RuntimeError('跳跃帧数回读失败 ' + target_path)
     if not E.save_loaded_asset(seq, False):
@@ -1317,51 +1317,153 @@ def _bake_jump_clip(source_path, target_path, shouldered, compression=None, max_
     }
 
 
-def _bake_jump_air_loop(source_jump_path, target_path, hold_frame, shouldered, compression=None):
-    """从已校正的根锁定跳跃片段提取单帧高落差滞空循环序列。"""
-    source = _load(source_jump_path, unreal.AnimSequence)
-    src_model = source.data_model_interface
-    n = src_model.get_number_of_keys()
-    idx = max(0, min(int(hold_frame), n - 1))
-    if E.does_asset_exist(target_path):
-        seq = _load(target_path, unreal.AnimSequence)
-    else:
-        seq = E.duplicate_asset(source_jump_path, target_path)
-        if not isinstance(seq, unreal.AnimSequence):
-            raise RuntimeError('高落差滞空循环复制失败 ' + target_path)
-    seq.modify()
-    if compression is not None:
-        seq.set_editor_property('curve_compression_settings', compression)
-    seq.set_editor_properties({
-        'enable_root_motion': False,
-        'force_root_lock': True,
-        'root_motion_root_lock': unreal.RootMotionRootLock.ZERO,
-        'loop': True,
-    })
-    bones = list(src_model.get_bone_track_names())
-    ctrl = seq.controller
-    ctrl.open_bracket('烘焙高落差滞空循环姿势', False)
+def _jump_channels(seq):
+    """为起跳匹配提取双脚速度及骨盆运动"""
+    count = seq.data_model_interface.get_number_of_keys()
+    duration = seq.get_play_length()
+    if count < 3 or duration <= 0.0:
+        raise RuntimeError('跳跃序列无有效时间轴 ' + seq.get_name())
+    options = unreal.AnimPoseEvaluationOptions()
+    options.evaluation_type = unreal.AnimDataEvalType.RAW
+    options.should_retarget = False
+    heights = []
+    feet = [[], []]
+    for frame in range(count):
+        pose = seq.get_anim_pose_at_frame(frame, options)
+        for path, name in zip(feet, ('ball_l', 'ball_r')):
+            point = pose.get_bone_pose(name, unreal.AnimPoseSpaces.WORLD).translation
+            path.append((point.x, point.y, point.z))
+        pelvis = pose.get_bone_pose('pelvis', unreal.AnimPoseSpaces.WORLD).translation
+        root = pose.get_bone_pose('root', unreal.AnimPoseSpaces.WORLD).translation
+        heights.append(pelvis.z - root.z)
+    step = duration / (count - 1)
+    rates = [[], []]
+    lift = []
+    for frame in range(count):
+        a = max(0, frame - 1)
+        b = min(count - 1, frame + 1)
+        delta = (b - a) * step
+        lift.append((heights[b] - heights[a]) / delta)
+        for path, values in zip(feet, rates):
+            values.append(math.dist(path[a], path[b]) / delta)
+    channels = dict(FootSpeed_L=rates[0], FootSpeed_R=rates[1], JumpPelvisHeight=heights, JumpPelvisSpeed=lift)
+    seq.controller.open_bracket('跳跃支撑和骨盆运动', False)
     try:
-        ctrl.set_number_of_frames(unreal.FrameNumber(value=1), False)
-        for bone in bones:
-            keys = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(source, bone)
-            k = keys[idx]
-            if not ctrl.set_bone_track_keys(bone, [k.translation, k.translation], [k.rotation, k.rotation], [k.scale3d, k.scale3d], False):
-                raise RuntimeError(f'滞空循环骨轨写入失败 {target_path}:{bone}')
-        grip_val = 0.0 if shouldered else 1.0
-        _curve(seq, 'CarryGrip', [grip_val, grip_val])
-        _curve(seq, 'DisableLock_L', [1.0, 1.0])
-        _curve(seq, 'DisableLock_R', [1.0, 1.0])
+        for name, values in channels.items():
+            if not all(math.isfinite(v) for v in values):
+                raise RuntimeError('非有限采样 ' + seq.get_name() + ' ' + name)
+            _curve(seq, name, values)
+    finally:
+        seq.controller.close_bracket(False)
+    names = {str(k).casefold() for k in A.get_animation_curve_names(seq, unreal.RawCurveTrackTypes.RCT_FLOAT)}
+    if any(name.casefold() not in names for name in channels):
+        raise RuntimeError('跳跃曲线回读失败 ' + seq.get_name())
+    return _foot_pose(seq)
+
+
+def _entry_end(seq, peak):
+    """从首帧支撑脚离地幅度限定搜索范围"""
+    count = seq.data_model_interface.get_number_of_keys()
+    if count < 3 or seq.get_play_length() <= 0.0:
+        raise RuntimeError('起跳帧数无效 ' + seq.get_name())
+    step = seq.get_play_length() / (count - 1)
+    limit = min(0.09, 0.4 * (peak or seq.get_play_length()))
+    options = unreal.AnimPoseEvaluationOptions()
+    options.evaluation_type = unreal.AnimDataEvalType.RAW
+    options.should_retarget = False
+    for i in range(min(count, math.ceil(limit / step) + 1)):
+        pose = seq.get_anim_pose_at_frame(i, options)
+        z = [pose.get_bone_pose(b, unreal.AnimPoseSpaces.WORLD).translation.z for b in ('ball_l', 'ball_r')]
+        if i == 0:
+            foot = int(z[1] < z[0])
+            base = z[foot]
+        if z[foot] - base > 8.0:
+            return min(limit, (i - 1 + 8.0 / (z[foot] - base)) * step)
+    return limit
+
+
+def _jump_set(asset):
+    """统一保存起跳搜索窗口并验证资源和事件次序"""
+    # 配置字段只在默认对象可写 先独立构造数组再整组提交
+    groups = [item.copy() for item in asset.get_editor_property('jumps')]
+    windows = []
+    for group in groups:
+        takeoff = group.get_editor_property('takeoff')
+        land = group.get_editor_property('landing')
+        air = group.get_editor_property('air')
+        peak = group.get_editor_property('peak_time')
+        touch = group.get_editor_property('touch_time')
+        load = group.get_editor_property('load_time')
+        if not takeoff or not land or not air or air.data_model_interface.get_number_of_keys() < 3:
+            raise RuntimeError('缺少跳跃动作或动态坠落循环 ' + asset.get_name())
+        if not 0.0 < touch <= load <= land.get_play_length() + 0.001 or (takeoff == land and not 0.0 < peak < touch):
+            raise RuntimeError('跳跃事件次序无效 ' + takeoff.get_name())
+        end = _entry_end(takeoff, peak)
+        group.import_text(f'(EntryEnd={end:.8f})')
+        if group.get_editor_property('takeoff') != takeoff or group.get_editor_property('landing') != land:
+            raise RuntimeError('入口写入改变了动作引用 ' + takeoff.get_name())
+        windows.append(end)
+    if not windows:
+        raise RuntimeError('空跳跃组 ' + asset.get_name())
+    asset.set_editor_property('jumps', groups)
+    actual = [g.get_editor_property('entry_end') for g in asset.get_editor_property('jumps')]
+    if len(actual) != len(windows) or any(abs(a - b) > 0.00001 for a, b in zip(actual, windows)):
+        raise RuntimeError('跳跃入口回读不符 ' + asset.get_name())
+    return {'groups': len(windows), 'windows': actual}
+
+
+def _bake_fall_loop(seq, row):
+    """下肢和骨盆使用动态坠落循环 上身保持对应枪姿"""
+    lower = _load(row['fall'], unreal.AnimSequence)
+    upper = _load(row['upper'], unreal.AnimSequence)
+    skeleton = seq.get_editor_property('skeleton')
+    if seq in (lower, upper) or any(s.get_editor_property('skeleton') != skeleton for s in (lower, upper)):
+        raise RuntimeError('坠落来源或骨架不符 ' + seq.get_name())
+    model = lower.data_model_interface
+    count = model.get_number_of_keys()
+    index = int(row['upper_frame'])
+    if count < 3 or not 0 <= index < upper.data_model_interface.get_number_of_keys():
+        raise RuntimeError('坠落采样范围无效')
+    lower_names = {str(b).lower() for b in model.get_bone_track_names()}
+    samples = {}
+    for bone in seq.data_model_interface.get_bone_track_names():
+        name = str(bone).lower()
+        moving = name in ('root', 'pelvis') or name.startswith((
+            'thigh', 'calf', 'foot', 'ball', 'ankle', 'ik_foot', 'bigtoe', 'indextoe', 'middletoe', 'ringtoe', 'littletoe'))
+        if moving and name in lower_names:
+            keys = list(unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(lower, bone))
+            if len(keys) != count:
+                raise RuntimeError('坠落骨轨帧数异常 ' + name)
+            if name == 'root':
+                keys = [keys[0]] * count
+            keys[-1] = keys[0]
+        else:
+            source = unreal.BBBBlueprintEditorLibrary.get_animation_bone_track_transforms(upper, bone)
+            keys = [source[index]] * count
+        samples[bone] = keys
+    ctrl = seq.controller
+    seq.set_editor_properties({'loop': True, 'force_root_lock': True, 'enable_root_motion': False,
+                               'root_motion_root_lock': unreal.RootMotionRootLock.ZERO})
+    ctrl.open_bracket('组合持枪坠落循环', False)
+    try:
+        # 保留目标采样率 等相位写入完整循环
+        ctrl.set_number_of_frames(unreal.FrameNumber(value=count - 1), False)
+        for bone, keys in samples.items():
+            if not ctrl.set_bone_track_keys(bone, [v.translation for v in keys], [v.rotation for v in keys],
+                                            [v.scale3d for v in keys], False):
+                raise RuntimeError('坠落写入失败 ' + str(bone))
+        _curve(seq, 'CarryGrip', [0.0 if row['shouldered'] else 1.0] * count)
+        _curve(seq, 'DisableLock_L', [1.0] * count)
+        _curve(seq, 'DisableLock_R', [1.0] * count)
     finally:
         ctrl.close_bracket(False)
-    _foot_pose(seq)
-    if seq.data_model_interface.get_number_of_keys() != 2 or not E.save_loaded_asset(seq, False):
-        raise RuntimeError('高落差滞空循环保存回读失败 ' + target_path)
-    return {'asset': target_path, 'hold_frame': idx, 'keys': 2}
+    if seq.data_model_interface.get_number_of_keys() != count:
+        raise RuntimeError('坠落帧数回读失败 ' + seq.get_name())
+    return _jump_channels(seq)
 
 
 def _jump_pack(asset, row):
-    """批量从 Root_Motion 源片烘焙全套抛物线骨盆一致性跳跃序列与高落差循环，并同步写入运动集 Jumps。"""
+    """批量烘焙连续跳跃并关联已制作的动态坠落循环"""
     compression = _load(row['compression'], unreal.AnimCurveCompressionSettings) if row.get('compression') else None
     max_tuck_dip = float(row.get('max_tuck_dip', 20.0))
     min_foot_clearance = float(row.get('min_foot_clearance', 8.0))
@@ -1379,46 +1481,23 @@ def _jump_pack(asset, row):
         baked[entry['target']] = info
         baked_list.append(info)
 
-    air_reports = []
-    for loop_cfg in row.get('air_loops', []):
-        src_target = loop_cfg['source_target']
-        hold_frame = loop_cfg.get('hold_frame')
-        if hold_frame is None:
-            hold_frame = baked[src_target]['rel_peak']
-        air_reports.append(_bake_jump_air_loop(
-            src_target,
-            loop_cfg['target'],
-            hold_frame,
-            bool(loop_cfg.get('shouldered', False)),
-            compression=compression,
-        ))
-
-    dir_map = {
-        'Forward': unreal.BBBLocomotionDirection4.FORWARD,
-        'Right': unreal.BBBLocomotionDirection4.RIGHT,
-        'Backward': unreal.BBBLocomotionDirection4.BACKWARD,
-        'Left': unreal.BBBLocomotionDirection4.LEFT,
-    }
+    directions = ('Forward', 'Right', 'Backward', 'Left')
     phrases = []
     for entry in row['entries']:
         info = baked[entry['target']]
         clip = _load(entry['target'], unreal.AnimSequence)
         air_clip = _load(entry['air'], unreal.AnimSequence)
         phrase = unreal.BBBJumpPhrase()
-        phrase.set_editor_properties({
-            'direction': dir_map[entry['direction']],
-            'shouldered': bool(entry.get('shouldered', False)),
-            'stationary': bool(entry.get('stationary', False)),
-            'running': bool(entry.get('running', False)),
-            'sprinting': bool(entry.get('sprinting', False)),
-            'left_foot_up': bool(entry.get('left_foot_up', False)),
-            'takeoff': clip,
-            'air': air_clip,
-            'landing': clip,
-            'peak_time': float(info['peak_time']),
-            'touch_time': float(info['touch_time']),
-            'load_time': float(info['load_time']),
-        })
+        direction = entry['direction']
+        if direction not in directions:
+            raise RuntimeError('跳跃方向无效 ' + str(direction))
+        fields = [f'Direction={direction}', f'Takeoff="{clip.get_path_name()}"', f'Landing="{clip.get_path_name()}"',
+                  f'Air="{air_clip.get_path_name()}"', f"PeakTime={info['peak_time']}",
+                  f"TouchTime={info['touch_time']}", f"LoadTime={info['load_time']}"]
+        for name in ('shouldered', 'stationary', 'running', 'sprinting', 'left_foot_up'):
+            key = 'b' + ''.join(word.title() for word in name.split('_'))
+            fields.append(f'{key}={bool(entry.get(name, False))}')
+        phrase.import_text('(' + ','.join(fields) + ')')
         phrases.append(phrase)
 
     targets = [asset] + [_load(p, unreal.DataAsset) for p in row.get('sync_sets', [])]
@@ -1426,6 +1505,7 @@ def _jump_pack(asset, row):
     for da in targets:
         da.modify()
         da.set_editor_property('jumps', phrases)
+        _jump_set(da)
         if len(da.get_editor_property('jumps')) != len(phrases):
             raise RuntimeError('Jumps 数组写入回读数量不符 ' + da.get_path_name())
         if not E.save_loaded_asset(da, False):
@@ -1434,7 +1514,6 @@ def _jump_pack(asset, row):
 
     return {
         'baked_jumps': len(baked_list),
-        'air_loops': air_reports,
         'synced_sets': synced,
         'sample': baked_list[:4],
     }
@@ -1502,6 +1581,12 @@ def run(paths, recipe):
             report = _sprint_pack(obj, row)
         elif action == 'turn_pack' and isinstance(obj, unreal.DataAsset):
             report = _turn_pack(obj, row)
+        elif action == 'jump_curves' and isinstance(obj, unreal.AnimSequence):
+            report = _jump_channels(obj)
+        elif action == 'fall_loop' and isinstance(obj, unreal.AnimSequence):
+            report = _bake_fall_loop(obj, row)
+        elif action == 'jump_set' and isinstance(obj, unreal.DataAsset):
+            report = _jump_set(obj)
         elif action == 'jump_pack' and isinstance(obj, unreal.DataAsset):
             report = _jump_pack(obj, row)
         elif action == 'aim':
@@ -1528,7 +1613,11 @@ def run(paths, recipe):
                 raise RuntimeError("瞄准偏移样本数错误")
             report = {'samples': len(samples)}
         elif action == 'graph' and isinstance(obj, unreal.AnimBlueprint):
-            if not row.get('compile_only'):
+            if row.get('air_only'):
+                status = unreal.BBBAnimationGraphEditorLibrary.configure_airborne_graph(obj)
+                if status != 'Airborne':
+                    raise RuntimeError('空中构图失败 ' + status)
+            elif not row.get('compile_only'):
                 status = unreal.BBBAnimationGraphEditorLibrary.configure_grounded_graph(obj, row['layer'])
                 if status != ('Layer' if row['layer'] else 'Grounded'):
                     raise RuntimeError("构图失败 " + status)

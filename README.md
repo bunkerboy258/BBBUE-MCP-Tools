@@ -2,6 +2,8 @@
 
 UE 5.9 · 本机 MCP v7 · [调用](#调用) · [启动](#启动与更新) · [协议](Docs/UnrealMcpCanonical.md)
 
+2027-01-01 [跳跃动画制作](Docs/BBBAnimationGraphMCP.md) 支持空中姿势局部构图 支撑与骨盆曲线 起跳入口计算和动态坠落烘焙。已在 UE 5.9 回读 42 条动作曲线 3 套运动集与主图编译状态。未执行 PIE。
+
 2026-12-31 原生主服务和守护共用一个项目入口。目录按登记代次编译，批次支持前序结果引用和工作流，大结果分段读取。隔离核验覆盖双客户端启动、重连、保存恢复、PIE 释放、100 MB 结果读取和 82 条工具检索。244 项检查通过。UE 5.9 实机核对 4 个入口和 561 个工具契约，双客户端登记及只读批次通过。
 
 2026-12-31 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `jump_pack`（批量从 `Root_Motion` 跳跃源片裁切并烘焙根锁定双轨连续跳跃与高落差循环，自动剥离追脚 `root.Z` 尖峰并按抛物线骨盆一致性同步平移 `pelvis`/`ik_foot_root`/`ik_hand_root`，同步写入 `Jumps` 的 `PeakTime`/`TouchTime`/`LoadTime`）。UE 5.9 实机 PIE 已完成 8 组跳跃共 845 帧逐帧骨骼动力学与视觉截图严格验收（反物理骨盆帧 0、平地误切 `FallLoop` 0、脚底穿胶囊 0）。
