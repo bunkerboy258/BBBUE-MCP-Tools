@@ -225,6 +225,7 @@ TOOL_POLICIES = {
     'animation.probe_animation_component_poses': {'access': 'read'},
     'animation.probe_animation_instance_runtime': {'access': 'read'},
     'animation.probe_animation_property_access_paths': {'access': 'read'},
+    'animation.record_pie_biomechanics': {'world': 'pie', 'input_rules': {'properties': {'action': {'type': 'string', 'enum': ['start', 'stop', 'status']}}}},
     'animation.probe_pie_character_animation_runtime': {'access': 'read'},
     'animation.probe_python_api': {'access': 'read'},
     'animation.rebind_animation_blueprint_interface': {'scope': {'fields': ['blueprint_path']}},

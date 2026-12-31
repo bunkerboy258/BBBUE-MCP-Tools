@@ -106,9 +106,10 @@
 - `turn_pack` 针对已有 `UBBBLocomotionAnimSet`，按真实 `Root_Motion` 批量烘焙 Lyra 标准原地转身曲线（单调 `RemainingTurnYaw`、`TurnYawWeight`、`TurnGate`、`DisableLock_L/R`、`FootSpeed_L/R`、`Ball*`，顺手移除废弃 `DisableHeadLook` 曲线），倒序扫描完整落脚后的真实 `SettleTime` 并更新各姿态 `Turns` 离散表（不改姿态其余字段）。主图 `TurnInPlace` 使用双缓冲 `SequenceEvaluator` + 惯性化 `BlendListByBool`，并在 `FootPlacement` 前接入 `ModifyCurve(DisableLock_L/R = Motion.FootUnlock)`，自动清理旧 `HeadPoseCorrection` 层与 `Get_HeadLookAlpha`。
 - `jump_curves` 对已有跳跃序列使用空对象行。按原始骨轨计算双脚相对骨盆位置和脚掌速度 以及 JumpPelvisHeight 和 JumpPelvisSpeed。不会改动骨轨。
 - `fall_loop` 写入已有的同骨架坠落目标。每行传入 fall 动态循环路径 upper 持枪动作路径 upper_frame 上身取样帧及布尔 shouldered。目标必须与来源不同。根骨固定 下肢和骨盆跟随循环 首尾闭合。写入后回读骨骼轨迹和脚位曲线。
-- `jump_set` 对已有运动集使用空对象行。检查每组起跳 接地 承重事件与坠落序列帧数。根据支撑脚上抬幅度和起跳阶段计算 EntryEnd 并回读。
-- `jump_pack` 从 Root_Motion 原片批量裁切根锁定连续动作。entries 中 air 指向已制作的动态坠落循环。生成脚位 脚速 骨盆和握枪曲线 写入 PeakTime TouchTime LoadTime 并执行 jump_set 相同的入口计算。
-- `graph` 的 `air_only=true` 仅重建主蓝图 JumpStart FallLoop Land 三个状态内的姿势节点。连跳惯性化时长读取 Motion.JumpBlendTime。下落和接地各自读取 FallClip FallTime 和 LandClip LandTime。保留地面图与过渡。
+- `jump_clip` 对显式目标使用 source 与 shouldered，从完整 Root_Motion 原片保留支撑段，生成脚位、脚速、骨盆和持枪曲线。对脚踝或斜向大腿骨轨的局部转速尖峰做邻帧平滑，保留事件时间。返回 rel_lift、rel_peak、rel_touch、rel_load 以及对应的 entry_end、peak_time、touch_time、load_time。
+- 斜跳用同一个 `jump_clip`。source 指向同脚位侧跳成品，longitudinal 指向同脚位纵向成品，lateral_events 和 longitudinal_events 分别取前一步回读结果。按离地、最高点、接触和承重对齐骨轨，保留侧向的节奏。按髋到踝的横纵分量修正大腿朝向，补偿脚踝旋转，按双脚支撑点调整骨盆高度。所有目标在 asset_paths 中逐个声明。
+- `jump_set` 用 entries 整组写入。每项包括 target、air、direction、stationary、shouldered、running、sprinting、left_foot_up 以及 jump_clip 回读的 events。direction 采用 Forward、ForwardLeft、ForwardRight、Left、Right、BackwardLeft、BackwardRight、Backward。用空行核查已有组，分段跳跃按支撑脚计算窗口。
+- `graph` 的 `air_only=true` 重建主蓝图空中状态和地空过渡，保留地面子图及持枪层。起跳匹配差异选择常规或延长过渡，连跳读取 Motion.JumpBlendTime。下落和接地各自使用独立采样。
 - `strip_curves` 按 `/Game/_Project/` 目录或显式资产列表批量移除指定废弃浮点曲线（如 `DisableHeadLook`），保存并逐条回读验证。
 
 每批检查 `saved` 与 `verified`，再按包回读属性、曲线、通知或蓝图连线。已有目标在多包操作失败时可能已部分保存，先回读首个失败包再继续。

@@ -155,6 +155,8 @@
 4. `probe_pie_character_animation_runtime`，读取主动画层、链接层、状态机、播放器时间和权重。
 5. `EditorToolset.EditorAppToolset.StopPIE`。
 
+`animation.record_pie_biomechanics` 在 PIE 中观察本地玩家最终骨骼。输入序列前使用 action=start 指定新的 session 目录名和 duration 游戏秒数，期间可用 status 核对进度，结束时用 stop 分析并在 StopPIE 前回读。结果位于 Saved/temp 下本次 session 的 frames.jsonl 和 summary.json。逐帧记录片段、相位、时刻及相对角色原点的世界轴骨骼坐标，单位厘米。platform_cm 默认 0，设为 200 至 5000 时将角色置于 PIE 临时平台，随 PIE 销毁。platform_size_cm 指定正方形平台边长，默认 360 厘米，平地对照可增大到 8000 厘米。只在专用测试地图且有足够净空时使用。分析完清理本次目录。
+
 对照 UE5.8 Lyra 原版修复斜向停步时，可调用 `Game.Scripts.BBBAnimationMigrationToolset.BBBAnimationMigrationToolset.restore_lyra_stop_pose`，参数是目标 Base 动画蓝图路径。工具只在上一轮新增的四节点方向扭曲链及停步角度捕获链完整时执行：恢复 SequenceEvaluator→LayeredBoneBlend→Root，删除 `StopLocomotionAngle`，编译并保存。结构不符会报警并拒绝删除。
 
 停步选片必须与进入 Stop 前的移动档位一致。Lyra 原版用持续的 ADS 状态选择 ADS/Walk 动画组；本项目由 `FBBBCharacterLocomotionSystem::ResolveGait` 将 ADS 瞄准意图映射为 Walk，并在非 ADS 松开移动输入后、水平制动尚未结束时保持 Run/Sprint 档位。这样现有 `SetUpStartAnim`、`FullBody_CycleState`、`SetUpStopAnim` 都继续读取同一个 `IsWalking` 事实。PIE 验收应核对非 ADS Jog Cycle→Jog Stop 与 ADS Walk Cycle→Walk Stop，不能仅以蓝图编译成功为准。

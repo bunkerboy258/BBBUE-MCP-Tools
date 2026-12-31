@@ -3164,6 +3164,61 @@ class BBBAnimationMigrationToolset(unreal.ToolsetDefinition):
 
     @mcp_tool
     @staticmethod
+    def record_pie_biomechanics(action: str, session: str = "", duration: float = 60.0,
+                                 platform_cm: float = 0.0, platform_size_cm: float = 360.0) -> str:
+        """
+        /**
+         * 记录本地角色最终骨骼与运动片段并执行动力学分析
+         * @param action    start status stop
+         * @param session   Saved/temp 下新建的本次任务目录
+         * @param duration  采样游戏秒数
+         * @param platform_cm  正值时在角色上方创建仅本次 PIE 有效的踏空测试平台
+         * @param platform_size_cm  测试平台边长，单位厘米
+         * @return 记录状态或分析结果
+         */
+        """
+        recorder = unreal.BBBBiomechanicsRecorder
+        if action == "status":
+            return recorder.get_recording_status()
+        if action == "stop":
+            return recorder.stop_recording_and_analyze()
+        if action != "start" or not session or not all(c.isalnum() or c in "_-" for c in session):
+            raise RuntimeError("需要明确的记录操作和任务目录")
+        if not 180.0 <= platform_size_cm <= 8000.0:
+            raise RuntimeError("测试平台边长无效")
+        if not 0.0 < duration <= 150.0 or not (platform_cm == 0.0 or 200.0 <= platform_cm <= 5000.0):
+            raise RuntimeError("记录时长或平台高度无效")
+        if os.path.exists(os.path.join(unreal.Paths.project_saved_dir(), "temp", session)):
+            raise RuntimeError("拒绝覆盖已有记录")
+        if json.loads(recorder.get_recording_status())["status"] != "idle":
+            raise RuntimeError("已有骨骼采样任务")
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world()
+        pawn = unreal.GameplayStatics.get_player_pawn(world, 0) if world else None
+        if pawn is None:
+            raise RuntimeError("未找到本地 PIE 角色")
+        if platform_cm:
+            destination = pawn.get_actor_location() + unreal.Vector(0, 0, platform_cm)
+            center = destination - unreal.Vector(0, 0, pawn.capsule_component.get_scaled_capsule_half_height() + 52)
+            size = platform_size_cm / 100.0
+            transform = unreal.Transform(location=center, scale=unreal.Vector(size, size, 1))
+            platform = unreal.BBBBlueprintEditorLibrary.spawn_transient_pie_actor(world, unreal.StaticMeshActor, transform)
+            if not platform:
+                raise RuntimeError("测试平台创建失败")
+            try:
+                mesh = platform.static_mesh_component
+                mesh.set_mobility(unreal.ComponentMobility.MOVABLE)
+                if not mesh.set_static_mesh(unreal.load_asset("/Engine/BasicShapes/Cube")):
+                    raise RuntimeError("测试平台网格无效")
+                mesh.set_collision_profile_name("BlockAll")
+                if not pawn.set_actor_location(destination, False, True):
+                    raise RuntimeError("测试平台起点不可达")
+            except Exception:
+                platform.destroy_actor()
+                raise
+        return recorder.start_recording(pawn, duration, session)
+
+    @mcp_tool
+    @staticmethod
     def run_pie_input_sequence(steps_json: str) -> str:
         """按 schemaVersion:2 在 PIE 游戏帧中注入角色 Enhanced Input"""
         try:
