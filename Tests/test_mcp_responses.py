@@ -12,8 +12,8 @@ from BBBMcpCapabilities import validate_arguments
 from MCP.mcp_call import McpSession
 from MCP.mcp_response import argument_failure, field_schema, response
 from MCP.mcp_result import McpBusinessError
-from MCP.mcp_service import make_service_server
-from MCP.mcp_task_gateway import TaskGateway, UnrealBackend, public_tools
+from Tests.Reference.mcp_service import make_service_server
+from Tests.Reference.mcp_task_gateway import TaskGateway, UnrealBackend, public_tools
 from test_mcp_task_gateway import fixtures, operation
 
 
@@ -23,8 +23,8 @@ class ResponseTests(unittest.TestCase):
     def test_wait_action_is_a_valid_public_call(self):
         """/** @return 等待结果可以直接通过公开参数校验 */"""
         value = response({"batch": "batch", "status": "queued", "revision": 12})
-        self.assertEqual(value["next"], {"tool": "inspect_tasks", "arguments": {"wait_seconds": 30, "batch": "batch", "after_revision": 12}})
-        schema = next(row["inputSchema"] for row in public_tools() if row["name"] == "inspect_tasks")
+        self.assertEqual(value["next"], {"tool": "inspect", "arguments": {"wait_seconds": 30, "batch": "batch", "after_revision": 12}})
+        schema = next(row["inputSchema"] for row in public_tools() if row["name"] == "inspect")
         validate_arguments(value["next"]["arguments"], schema)
         terminal = response({"batch": "batch", "status": "completed", "proof": {"saved": ["/Game/A"]}})
         self.assertIsNone(terminal["next"])
@@ -49,7 +49,7 @@ class ResponseTests(unittest.TestCase):
         """/** @return 结果不确定时核实连接与实际任务 */"""
         value = response({"status": "failed", "batch": "old", "code": "HOST_UNVERIFIED"})
         self.assertNotIn("batch", value["next"]["arguments"])
-        self.assertEqual(value["next"]["tool"], "inspect_tasks")
+        self.assertEqual(value["next"]["tool"], "inspect")
 
     def test_dynamic_struct_error_includes_actual_field_type(self):
         """/** @return 动态结构错误直接提供实际反射类型 */"""
@@ -126,7 +126,7 @@ class ResponseTests(unittest.TestCase):
         self.assertEqual(session.wait_batch("a", 1)["status"], "completed")
         self.assertEqual(calls[1]["after_revision"], 3)
         self.assertFalse(calls[1]["detail"])
-        session.inspect_tasks = lambda **arguments: {"batch": "a", "status": "running", "next": {"tool": "submit_batch", "arguments": {}}}
+        session.inspect_tasks = lambda **arguments: {"batch": "a", "status": "running", "next": {"tool": "run", "arguments": {}}}
         with self.assertRaises(RuntimeError):
             session.wait_batch("a", 1)
 
@@ -138,7 +138,7 @@ class ResponseTests(unittest.TestCase):
         session.inspect_tasks = lambda **arguments: fault
         result = session.wait_batch("a", 1)
         self.assertEqual(result["recovery_failure"]["code"], "MOVE_HOST_CHANGED")
-        self.assertEqual(result["next"], {"tool": "control_task", "arguments": {"action": "recover", "batch": "a"}})
+        self.assertEqual(result["next"], {"tool": "control", "arguments": {"action": "recover", "batch": "a"}})
 
     def test_owned_activity_wait_uses_revision_and_verified_host(self):
         """/** @return 所属采样结束后继续 外部活动保留且失联状态继续等待 */"""
@@ -215,7 +215,7 @@ class ResponseHttpTests(unittest.TestCase):
     def test_dialog_failure_identifies_each_missing_argument(self):
         for supplied, missing in (({}, ["dialog", "button"]), ({"dialog": "id"}, ["button"]), ({"button": "id"}, ["dialog"])):
             with self.assertRaises(McpBusinessError) as raised:
-                self.client.request("control_task", {"action": "respond_dialog", **supplied})
+                self.client.request("control", {"action": "respond_dialog", **supplied})
             self.assertEqual([need["path"] for need in raised.exception.value["needs"]], ["/arguments/" + key for key in missing])
 
     def test_later_argument_error_retains_its_contract_lookup(self):
@@ -226,7 +226,7 @@ class ResponseHttpTests(unittest.TestCase):
             self.client.submit_batch([operation("write", asset=1, settings=False)])
         value = raised.exception.value
         self.assertEqual(len(value["needs"]), 2)
-        self.assertEqual(value["next"], {"tool": "describe_tool", "arguments": {"tool": "test.write"}})
+        self.assertEqual(value["next"], {"tool": "find", "arguments": {"tool": "test.write"}})
 
     def test_first_discovery_contract_populates_cache_without_more_requests(self):
         """/** @return 发现后参数查询复用同版契约 */"""
@@ -236,7 +236,9 @@ class ResponseHttpTests(unittest.TestCase):
         contract = self.client.describe_tool("test.write")
         self.assertEqual(self.client._next_id, index)
         self.assertIn("asset", contract["parameters"]["properties"])
-        self.catalog.tools["test.write"]["summary"] = "变更后的说明"
+        changed = self.catalog.tools.pop("test.write")
+        changed["summary"] = "变更后的说明"
+        self.catalog.add(changed)
         self.client.inspect_tasks()
         index = self.client._next_id
         self.client.describe_tool("test.write")
@@ -259,12 +261,12 @@ class ResponseHttpTests(unittest.TestCase):
             self.client.submit_batch([{"tool": "test.missing_tool", "arguments": {}}])
         value = raised.exception.value
         self.assertEqual(value["operation"], 0)
-        self.assertEqual(value["next"], {"tool": "find_tools", "arguments": {"query": "test missing tool"}})
+        self.assertEqual(value["next"], {"tool": "find", "arguments": {"query": "test missing tool"}})
 
     def test_replayed_argument_failure_preserves_identical_inline_evidence(self):
         """/** @return 同请求重放返回同一份字段证据 */"""
         self.client.manage_operator(task="验证补参重放")
-        parameters = {"name": "submit_batch", "arguments": {"operations": [operation("write", asset=42)]}, "_meta": {"bbb/request_id": "same-invalid-request"}}
+        parameters = {"name": "run", "arguments": {"operations": [operation("write", asset=42)]}, "_meta": {"bbb/request_id": "same-invalid-request"}}
         from MCP.mcp_result import decode_tool_result
         errors = []
         for index in range(2):

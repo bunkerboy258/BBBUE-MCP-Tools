@@ -1,5 +1,9 @@
 # BBBUE MCP Tools
 
+UE 5.9 · 本机 MCP v7 · [调用](#调用) · [启动](#启动与更新) · [协议](Docs/UnrealMcpCanonical.md)
+
+2026-12-31 原生主服务和守护共用一个项目入口。目录按登记代次编译，批次支持前序结果引用和工作流，大结果分段读取。隔离核验覆盖双客户端启动、重连、保存恢复、PIE 释放、100 MB 结果读取和 82 条工具检索。244 项检查通过。UE 5.9 实机核对 4 个入口和 561 个工具契约，双客户端登记及只读批次通过。
+
 2026-12-31 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `jump_pack`（批量从 `Root_Motion` 跳跃源片裁切并烘焙根锁定双轨连续跳跃与高落差循环，自动剥离追脚 `root.Z` 尖峰并按抛物线骨盆一致性同步平移 `pelvis`/`ik_foot_root`/`ik_hand_root`，同步写入 `Jumps` 的 `PeakTime`/`TouchTime`/`LoadTime`）。UE 5.9 实机 PIE 已完成 8 组跳跃共 845 帧逐帧骨骼动力学与视觉截图严格验收（反物理骨盆帧 0、平地误切 `FallLoop` 0、脚底穿胶囊 0）。
 
 2026-12-30 [地面动作](Docs/BBBAnimationGraphMCP.md) `BBBGroundedAnimation` 新增 `strip_curves` 批量清理废弃曲线，`turn_pack` 改用倒序扫描计算真实双脚落稳 `settle_time`；移除废弃 `move_split_recoil_to_layers` 与 `HeadPoseCorrection` 文档，主图在 `FootPlacement` 前接入 `Motion.FootUnlock` 统一解脚锁并自动清理旧头部驱动层与 `neck_01` 后坐力排除项。
@@ -50,7 +54,7 @@ UE 5.9 新增[姿势共享组件、槽组复制与手工动作重建](Docs/BBBSk
 
 2026-12-11 完成 UE 5.9 正式版（`CL=61469031`）全量官方 Toolsets 适配：移除已下线的 `WidgetAnimationToolset` 合约残留，接入 `AnimBlueprintDslToolset`（`anim_blueprint_dsl.*` 动画蓝图 DSL 读写与 `verified_save`）、`LiveCodingToolset`、`PhysicsAssetToolset`、`NavMeshToolset`、`RewindDebuggerToolset`、`InputToolset`、`CheatsToolset`、`GameplayTagsToolset`、`ConfigSettingsToolset`、`GeometryTools`、`UndoHistoryToolset`、`CsvProfilerToolset`、`PluginToolset`（只读）、`BehaviorTreeToolset`、`EnvironmentQueryToolset`、`TextureGraphTools`、`BlueprintDiffTools`、`SequencerAnimMixerTools`、`IKRig`/`IKRetargeter` 与 `SkeletalMeshEditorSubsystem` 等 UE 5.9 正式版官方工具集，并保持 `FileSystemToolset`/`ShellToolset`/`PythonScriptingTools` 禁用。实机目录扩展至 2,504 项工具且零范围契约错误，新增 `Tests/test_ue59_official_toolsets.py` 回归检查并在真实 UE 5.9 正式版共享宿主完成发现与调用验证。
 
-批次恢复按环境读取，批次查询按 ID 和归属直查，守护循环仅加载探活入口。同一数据库副本恢复读取约 1995 ms 降至 34 ms，常驻 20 MB 门槛仍待达成。
+批次恢复按环境读取，批次查询按 ID 和归属直查，守护循环仅加载探活入口。同一数据库副本恢复读取约 1995 ms 降至 34 ms。
 
 2026-12-05 关卡演员可按完整类路径和对象路径预览与删除。已在 BBBTest 保存并回读 12 个非触发刷怪模块的移除结果。
 
@@ -132,14 +136,12 @@ UE 5.9 编辑器工具与任务调度。固定入口默认 `http://127.0.0.1:800
 
 | 入口 | 用途 |
 | --- | --- |
-| `manage_operator` | 登记任务、更新等级、结束会话 |
-| `find_tools` | 搜索目标；首项提供参数 |
-| `describe_tool` | 查询单项契约 |
-| `submit_batch` | 提交一至十六项操作 |
-| `inspect_tasks` | 查询占用、进度与结果 |
-| `control_task` | 收尾、恢复与宿主管理 |
+| `find` | `query` 搜索，`tool` 查工具或工作流参数 |
+| `run` | `tool` 单项、`operations` 批次、`workflow` 工作流 |
+| `inspect` | 查看占用、进度或按需读取结果 |
+| `control` | 干员、批次、弹窗和宿主管理 |
 
-已知工具 ID 直接提交。新目标先搜索。短调用读取 `results` 与 `proof`；长调用按返回的 `next` 继续。`needs` 提供待修正字段与类型。`detail=true` 展开完整证据，`operators=true` 展开干员池。
+已知 ID 直接调用。进度按 `next` 继续，结果读取 `results` 或 `result`，修改核对 `proof`。SDK 的 `submit_batch` 和 `wait_batch` 自动读取完整结果。
 
 ```python
 from MCP.mcp_call import McpSession
@@ -153,15 +155,15 @@ with McpSession(task="核对资产") as session:
     print(result)
 ```
 
-聊天通过独立 `conversation_id` 恢复归属。Codex 在提供 `task` 时采用 `CODEX_THREAD_ID`。登记任务为单行二十字以内，默认二级；零级最高，同级按提交顺序调度。会话结束使用 `manage_operator(action="finish")`。
+聊天通过独立 `conversation_id` 恢复归属。Codex 在提供 `task` 时采用 `CODEX_THREAD_ID`。登记任务为单行二十字以内，默认二级；零级最高，同级按提交顺序调度。会话结束使用 `control(action="finish")`。
 
 ## 执行
 
 编辑批次自动校验、编译、保存、回读并释放资产。同一资产保持操作顺序，独立资产继续执行。故障范围由网关后台恢复；结果记录与资产占用独立维护。
 
-PIE 测试在项目唯一的共享编辑器内执行。用 `app.StartPIE` 进入，结束持续采样后用 `app.StopPIE` 退出。通过 `inspect_tasks` 确认活动与脏包已清零。
+PIE 测试在项目唯一的共享编辑器内执行。用 `app.StartPIE` 进入，结束持续采样后用 `app.StopPIE` 退出。通过 `inspect` 确认活动与脏包已清零。
 
-正常关闭共享编辑器使用 `control_task(action="shutdown_host")`。零级支持 `pause_operator`、`resume_operator`、`cancel_blocker` 和 `terminate_host`；暂停默认六十秒，上限三百秒。
+正常关闭共享编辑器使用 `control(action="shutdown_host")`。零级支持 `pause_operator`、`resume_operator`、`cancel_blocker` 和 `terminate_host`；暂停默认六十秒，上限三百秒。
 
 2026-11-22：移动动画逐帧探针通过本地玩家控制器锁定项目角色动画实例。用报告中的 runtime_sample 和 actor 身份确认开始采集；本地玩家、远端玩家和非项目动画实例混合时的选择逻辑已检查。
 
@@ -169,7 +171,7 @@ PIE 测试在项目唯一的共享编辑器内执行。用 `app.StartPIE` 进入
 
 ## 启动与更新
 
-环境为 Windows、UE 5.9、项目编辑器模块、Python 与 `requests`。项目 Python 搜索路径指向本仓库 `Scripts`，由 `init_unreal.py` 接入独立常驻服务。
+环境为 Windows、UE 5.9、项目编辑器模块、Python 与 `requests`。首次构建需要 MSVC x64 和 Windows SDK。项目 Python 搜索路径指向本仓库 `Scripts`，由 `init_unreal.py` 接入独立常驻服务。
 
 ```powershell
 .\Scripts\MCP\Start-BBBMcpService.ps1 -ProjectPath '<uproject绝对路径>' -InstallAtLogon
@@ -177,13 +179,13 @@ PIE 测试在项目唯一的共享编辑器内执行。用 `app.StartPIE` 进入
 $hostInfo = & .\Scripts\MCP\Start-BBBMcpEditor.ps1 `
     -ProjectPath '<uproject绝对路径>' `
     -EnginePath '<UE 5.9 根目录>' `
-    -PerformanceProfile Balanced
+    -Visible -EnableRendering -PerformanceProfile Balanced
 $env:BBB_MCP_URL = $hostInfo.Endpoint
 ```
 
-默认档位为 60 FPS、Normal。手动打开项目共用 `BBBMcpEditorStartup.start_editor_mcp()` 接入链。
+首次升级到 v7 后，缓存旧工具名的客户端需重新连接并读取工具列表。默认档位为 60 FPS、Normal。手动打开项目共用 `BBBMcpEditorStartup.start_editor_mcp()` 接入链。
 
-源码版本变化返回 `TOOLSET_UPDATE_REQUIRED`。`restart` 指出待更新的 `service` 或 `host`；先交接已接收批次，再重启对应进程，回读 `source.current=true` 后继续。源码巡检间隔一秒，注册前后执行完整核验。
+源码版本变化返回 `TOOLSET_UPDATE_REQUIRED`。任务交接后更新服务和唯一编辑器，回读 `source.current=true`。C++ 更新需在服务退出后构建 `BBBMcpSupervisor` 和 `BBBMcpService`。
 
 ## 参考
 
@@ -303,7 +305,6 @@ GPU 分析改为 prepare、等待至少 60 帧、连续 capture、最后 restore
 迁移恢复按 UE 对象标识核对目标路径。目标仅大小写不同时仍须通过源文件摘要、目标类型及旧引用清理核验。已在 BBB_Evac 的 15 个动画蓝图及配套资产恢复批次验证。磁盘目录大小写需单独核验。
 
 
-2026-11-27 共享宿主与 PIE 租期硬控：干净移除独立测试宿主（`mcp_test_hosts.py`、`mcp_test_process.py`、`submit_batch` 的 `environment/test_host/test_options` 参数与相关测试登记逻辑），原项目统一使用唯一共享编辑器宿主；在 `JobQueue` 新增 PIE 空闲 30 秒与总租期 180 秒自动 `StopPIE` 硬回收，`inspect_tasks` 暴露 `pie_lease_remaining`，批次完成仍持 PIE 时返回倒计时提示。已完成全部改动文件 Python 语法静态编译校验与常驻 MCP 服务重启核验。
 
 2026-11-28 严禁多开编辑器三层硬拦截：修订 Law 移除“拉起独立进程”表述；`Start-BBBMcpEditor.ps1` 移除 `-Multiprocess`；`BBBMcpEditorStartup.py` 加入项目级 Win32 单实例互斥锁并在自动化多开时拒绝登记且立即退出；`HostRegistry.refresh()` 巡检发现已有主共享宿主后多余的自动化/无头 `UnrealEditor.exe` 副本时自动终止并告警。已完成语法编译校验与常驻服务重启。
 
@@ -313,7 +314,6 @@ GPU 分析改为 prepare、等待至少 60 帧、连续 capture、最后 restore
 
 2026-12-04 `level.rebuild_existing_hlod` 在当前自有普通关卡中重建失效的既有 HLOD 代理。请求指定关卡包。保留原分簇与切换距离，原生验证后保存地图及涉及的代理包。返回簇数、重建数和源网格、代理网格三角面总数。先用 `level.inspect_level_build` 核对源图，在打包地图中用 `r.HLOD.ListUnbuilt` 复核。
 
-2026-12-05 独立守护程序由 `Scripts/MCP/Native/BBBMcpSupervisor.cpp` 实现，使用本地 TCP 健康检查，每三秒核对服务身份和协议，异常时调用同一服务启动入口。`Scripts/MCP/Build-BBBMcpNative.ps1` 构建正式程序，`Start-BBBMcpService.ps1 -InstallAtLogon` 登记原生计划任务。原生守护已部署，8 项定向检查通过，覆盖健康响应、错误协议、畸形和超大响应、参数及带中文和空格路径的恢复启动。守护工作集约 5.1 MB，私有提交量约 0.7 MB。服务本体和控制台的整体空闲 20 MB 目标仍未完成验收。`Scripts/MCP/Clear-BBBMcpMemoryBuild.ps1 -WhatIf` 预览本次候选构建清理，实际执行前核对固定路径、SHA256、链接属性及运行状态，只删除本次候选程序与空目录。
 
 2026-12-05 清理脚本改为带 BOM 的 UTF-8，修复 Windows PowerShell 5.1 按本地编码误读中文导致的解析失败。已使用 Windows PowerShell 5.1 执行 -WhatIf 核验。
 

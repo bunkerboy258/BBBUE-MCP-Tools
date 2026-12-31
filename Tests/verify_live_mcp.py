@@ -31,7 +31,7 @@ def main():
     assert set(baseline) == set(TOOLSET_ROUTES)
     for module, expected in baseline.items():
         assert set(expected) == set(source_index(module)["public_tools"]), module
-    with McpSession(args.url, 60) as session:
+    with McpSession(args.url, 60, task="工具目录只读核验", client_key=__import__("secrets").token_hex(24)) as session:
         actual = session._post("tools/list", {})["result"]["tools"]
         assert actual == public_tools(), "PUBLIC_CONTRACT_CHANGED"
         count = 0
@@ -65,7 +65,7 @@ def main():
         session.control_task("close", identity)
         state = session.inspect_tasks()
         assert state["host"]["process_id"] == dependencies["process_id"], state
-        print(json.dumps({"status": "PASS", "public_tools": 5, "schemas_compared": count, "process_id": dependencies["process_id"], "profile": performance["profile"], "dirty_packages": dirty}, ensure_ascii=False))
+        print(json.dumps({"status": "PASS", "public_tools": len(public_tools()), "schemas_compared": count, "process_id": dependencies["process_id"], "profile": performance["profile"], "dirty_packages": dirty}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

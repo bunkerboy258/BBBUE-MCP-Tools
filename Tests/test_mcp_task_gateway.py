@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
 
 from BBBMcpCapabilities import ToolCatalog, validate_arguments, tool_contract
 from MCP.mcp_call import McpSession
-from MCP.mcp_jobs import JobQueue, JobConflict
+from Tests.Reference.mcp_jobs import JobQueue, JobConflict
 from MCP.mcp_result import McpBusinessError, McpExecutionError
-from MCP.mcp_task_gateway import TaskGateway, public_tools, UnrealBackend
-from MCP.mcp_service import make_service_server
-from MCP.mcp_events import McpEventJournal
+from Tests.Reference.mcp_task_gateway import TaskGateway, public_tools, UnrealBackend
+from Tests.Reference.mcp_service import make_service_server
+from Tests.Reference.mcp_events import McpEventJournal
 from types import SimpleNamespace
 
 
@@ -114,6 +114,32 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.manager.queue, [])
         self.assertEqual(self.backend.calls, [])
 
+    def test_read_result_resolves_before_claim_and_save(self):
+        invoke = self.backend.invoke
+        def read_path(contract, args):
+            value = invoke(contract, args)
+            return {"paths": ["/Game/A"]} if contract["name"] == "read" else value
+        self.backend.invoke = read_path
+        key = self.submit(self.first, dict(operation("read"), id="src"),
+                          operation("write", asset={"$ref": "src.paths.0"}))
+        self.manager.run_once()
+        self.assertEqual(self.manager.jobs[key]["targets"], {"/Game/A"})
+        self.assertEqual(len(self.backend.calls), 1)
+        self.manager.run_once()
+        self.assertEqual(self.manager.inspect(self.first, key)["status"], "completed")
+        self.assertEqual(self.backend.calls[-1], ("write", {"asset": "/Game/A"}))
+        self.assertEqual(self.backend.state["dirty_packages"], [])
+
+    def test_no_forward_refs_or_unvalidated_writes(self):
+        with self.assertRaises(ValueError):
+            self.submit(self.first, operation("read", asset={"$ref": "x.ok"}), dict(operation("read"), id="x"))
+        with self.assertRaises(ValueError):
+            self.submit(self.first, dict(operation("write", asset="/Game/A"), id="x"), operation("read", asset={"$ref": "x.ok"}))
+        key = self.submit(self.first, dict(operation("read"), id="src"), operation("write", asset={"$ref": "src.missing"}))
+        self.manager.run_once()
+        self.assertEqual(self.manager.inspect(self.first, key)["failure"]["code"], "ARGUMENT_INVALID")
+        self.assertEqual([name for name, args in self.backend.calls], ["read"])
+
     def test_batch_order_and_one_result_each(self):
         identity = self.submit(self.first, operation("write", asset="/Game/A"), operation("save_assets", asset_paths=["/Game/A"]), operation("read"))
         self.manager.run_once()
@@ -132,7 +158,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual([row["kind"] for row in feed["events"]],
             ["batch_start", "step_start", "step_complete", "batch_complete"])
         self.assertEqual([row["tool"] for row in feed["events"]],
-            ["submit_batch", "test.read", "test.read", "submit_batch"])
+            ["run", "test.read", "test.read", "run"])
         self.assertTrue(all(row.get("batch") == identity for row in feed["events"]))
         self.assertNotIn("secret/path", json.dumps(feed))
 

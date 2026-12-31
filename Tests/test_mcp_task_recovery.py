@@ -1,7 +1,7 @@
 import unittest
 
 from test_mcp_task_gateway import fixtures, operation
-from MCP.mcp_jobs import JobConflict
+from Tests.Reference.mcp_jobs import JobConflict
 
 
 class RecoveryTests(unittest.TestCase):

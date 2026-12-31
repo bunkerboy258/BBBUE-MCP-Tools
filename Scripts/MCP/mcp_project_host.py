@@ -35,6 +35,8 @@ def editor_inventory():
     hosts = []
     for item in items:
         command_line = item.get("CommandLine") or ""
+        if re.search(r'(?:^|\s)-(?:game|server|run=[^\s]+)(?:\s|$)', command_line, re.I):
+            continue
         match = re.search(r'(?:"([^"\r\n]+\.uproject)"|([^\s"]+\.uproject))', command_line, re.I)
         if match is None:
             continue

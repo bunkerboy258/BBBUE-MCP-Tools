@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
-from MCP import mcp_dialogs
+from Tests.Reference import mcp_dialogs
 from MCP.mcp_call import McpSession
 from MCP.mcp_result import McpBusinessError
 from MCP.mcp_task_gateway import public_tools
@@ -53,7 +53,7 @@ class DialogTests(unittest.TestCase):
         self.assertIs(session.wait_batch("batch", 1), value)
 
     def test_modal_inspection_bypasses_gateway_queue(self):
-        from MCP.mcp_service import ProjectRuntime
+        from Tests.Reference.mcp_service import ProjectRuntime
         runtime = object.__new__(ProjectRuntime)
         runtime.clients = SimpleNamespace(operators=Mock())
         runtime._inspect_dialog = Mock(return_value={"status": "clear"})
@@ -62,7 +62,7 @@ class DialogTests(unittest.TestCase):
 
     def test_dialog_response_checks_owner_or_level_zero(self):
         import threading
-        from MCP.mcp_service import ProjectRuntime
+        from Tests.Reference.mcp_service import ProjectRuntime
         for owner, privileged in (("owner", False), ("other", True)):
             runtime = object.__new__(ProjectRuntime)
             pool = Mock()
@@ -72,13 +72,13 @@ class DialogTests(unittest.TestCase):
             runtime.project = "project"
             runtime.dialog_lock = threading.Lock()
             queue = SimpleNamespace(changed=threading.RLock(), jobs={"job": {"status": "running", "owner": owner}})
-            runtime.gateway = SimpleNamespace(jobs=SimpleNamespace(editor=queue))
-            with patch("MCP.mcp_service.RegistryGuard"), patch.object(mcp_dialogs, "respond_dialog", return_value={"status": "queued"}):
+            runtime.gateway = SimpleNamespace(jobs=queue)
+            with patch("Tests.Reference.mcp_service.RegistryGuard"), patch.object(mcp_dialogs, "respond_dialog", return_value={"status": "queued"}):
                 self.assertEqual(runtime.control("owner", "respond_dialog", dialog="d", button="0")["status"], "queued")
             self.assertEqual(any(call.kwargs.get("level") == 0 for call in pool.require.call_args_list), privileged)
 
     def test_control_contract_contains_out_of_queue_actions(self):
-        schema = next(row["inputSchema"] for row in public_tools() if row["name"] == "control_task")
+        schema = next(row["inputSchema"] for row in public_tools() if row["name"] == "control")
         self.assertIn("inspect_dialog", schema["properties"]["action"]["enum"])
         self.assertIn("respond_dialog", schema["properties"]["action"]["enum"])
         self.assertIn("dialog", schema["properties"])

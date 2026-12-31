@@ -1,6 +1,6 @@
 # 资产入库与重定向验证
 
-通过 `find_tools` 搜索目标，使用 `describe_tool` 读取单项参数。外部重定向动作使用 `external.retarget.<动作>` 和普通参数对象。
+通过 `find` 搜索目标，使用 `find` 读取单项参数。外部重定向动作使用 `external.retarget.<动作>` 和普通参数对象。
 
 ## UE5.8 重定向
 

@@ -36,7 +36,7 @@ ROUTES = {
             {"tool": "app.StartPIE", "when": "启动共享 PIE 并尽快在完成后 StopPIE（空闲30s自动回收）", "inputs": ["options"]},
             {"tool": "animation.sample_weapon_handling_runtime", "when": "启动对应运行时采样", "inputs": ["action=start", "seconds"]},
             {"tool": "animation.run_pie_input_sequence", "when": "已有采样与实际玩法输入", "inputs": ["steps"]},
-            {"tool": "inspect_tasks", "when": "按业务版本等待所属 weapon:probe 活动结束", "inputs": ["batch", "after_revision", "wait_seconds=30"]},
+            {"tool": "inspect", "when": "按业务版本等待所属 weapon:probe 活动结束", "inputs": ["batch", "after_revision", "wait_seconds=30"]},
             {"tool": "animation.sample_weapon_handling_runtime", "when": "输入与采样活动完成后读取事实", "inputs": ["action=status"]},
             {"tool": "app.StopPIE", "when": "证据交付后立即结束所属 PIE", "inputs": []},
             {"evidence": "输入注入、实际状态与时序满足任务判据、已及时 StopPIE"},
@@ -73,6 +73,10 @@ def guidance(contract, available):
     identity = contract["id"]
     access = contract["access"]
     result = {"complete_when": {"read": "返回目标状态", "write": "批次完成并交付回读与保存证据", "pie": "批次与活动达到对应完成状态"}[access]}
+    from MCP.mcp_pipeline import COLLECTIONS
+    for workflow, (tool, field, _) in COLLECTIONS.items():
+        if identity == tool and access == "read":
+            result["bulk"] = {"workflow": workflow, "field": field}
     if identity in PURPOSES:
         result["use_when"] = PURPOSES[identity]
     if "dry_run" in contract["parameters"].get("properties", {}):
@@ -80,6 +84,6 @@ def guidance(contract, available):
     route = ROUTES.get(identity)
     if route is not None:
         result.update({key: copy.deepcopy(value) for key, value in route.items() if key != "workflow"})
-        if all(item.get("tool") in available or item.get("tool") == "inspect_tasks" for item in route["workflow"] if "tool" in item):
+        if all(item.get("tool") in available or item.get("tool") == "inspect" for item in route["workflow"] if "tool" in item):
             result["workflow"] = copy.deepcopy(route["workflow"])
     return result

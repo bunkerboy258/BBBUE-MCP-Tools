@@ -2,7 +2,6 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -206,33 +205,9 @@ class HostRegistry:
             self.error = None
             for project in self.projects:
                 selected = self.selected.get(project)
-                if selected not in hosts:
+                if selected not in hosts or hosts[selected]["project"] != project:
                     candidates = [pid for pid, row in hosts.items() if row["project"] == project and row["role"] == "editor"]
                     self.selected[project] = min(candidates, key=lambda pid: int(hosts[pid]["created"])) if candidates else None
-                    selected = self.selected[project]
-                if selected is not None:
-                    project_path = Path(project)
-                    project_name = self.projects[project].name.lower()
-                    for found in self.discovered:
-                        dup_pid = found["process_id"]
-                        if dup_pid == selected:
-                            continue
-                        found_root = project_identity(found["project_root"])
-                        same_tree = found_root == project or Path(found_root).is_relative_to(project_path)
-                        same_name = found.get("project_name") == project_name
-                        if not same_tree and not same_name:
-                            continue
-                        if not found.get("automated"):
-                            continue
-                        dup_identity = self.identify(dup_pid)
-                        if dup_identity is not None:
-                            try:
-                                terminate_process(dup_identity)
-                                logging.warning("duplicate_editor_terminated project=%s kept=%s terminated=%s",
-                                    project_key(project), selected, dup_pid)
-                            except Exception:
-                                logging.warning("duplicate_editor_terminate_failed project=%s kept=%s target=%s",
-                                    project_key(project), selected, dup_pid)
             if previous != self.public():
                 self.revision += 1
 
@@ -240,7 +215,7 @@ class HostRegistry:
         """/** @param project 项目身份 @return 已登记的资产编辑宿主副本 */"""
         with self.lock:
             row = self.hosts.get(self.selected.get(project_identity(project)))
-            return dict(row) if row else None
+            return dict(row) if row and row["project"] == project_identity(project) else None
 
     def mark(self, pid, connection, error=None):
         """/** @param pid 实际进程 @param connection 连接阶段 @param error 脱敏原因 @return 已更新的状态 */"""
@@ -308,10 +283,15 @@ class RegistryGuard:
 
     def inspect(self, force=False):
         """/** @param force 调用边界标记 @return 当前归属证据 */"""
+        if force:
+            self.registry.refresh()
         with self.lock:
             selected = self.registry.selected.get(self.project)
-            return {"verified": self.registry.error is None, "exclusive": selected == self.process_id,
-                    "hosts": [row for row in self.registry.public() if row["process_id"] in self.registry.hosts and self.registry.hosts[row["process_id"]]["project"] == self.project]}
+            pids = {row["process_id"] for row in self.registry.discovered
+                    if project_identity(row["project_root"]) == self.project and row.get("kind", "editor") == "editor"}
+            verified = self.registry.error is None and self.process_id in pids and selected == self.process_id
+            return {"verified": verified, "exclusive": verified and pids == {self.process_id},
+                    "hosts": [row for row in self.registry.public() if row["process_id"] in pids]}
 
 
 def project_key(project):

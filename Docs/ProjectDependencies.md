@@ -27,4 +27,4 @@ GenOrca 动作来源：`GenOrca/unreal-mcp`，修订 `f7986db239516aa4299ddc6f54
 
 `Scripts/MCP/ThirdParty/GenOrca/LICENSE.txt`。
 
-实际公开动作通过 `find_tools` 搜索 `external.<领域>.<动作>`，通过 `describe_tool` 获取明确参数。
+实际公开动作通过 `find` 搜索 `external.<领域>.<动作>`，通过 `find` 获取明确参数。

@@ -257,7 +257,7 @@ Python 3.12.14 / NumPy 2.3.5
 
 截图固定姿势预热 60 帧，等待多个真实渲染帧后导出，关闭动态全局照明、反射和运动模糊以稳定比较。首个请求返回 `pending` 是正常状态，MCP 会等待登记活动结束；状态查询负责确认真实图像和清理结果。先使用 `app.StartPIE` 启动 PIE 或 Simulate，再提交截图；`environment=test` 本身不会自动开始 PIE。
 
-跨帧活动期间，外层批次可能返回 `queued/ACTIVITY_RUNNING`。按外层 `next` 继续 `inspect_tasks`，等批次 `completed` 后再执行截图返回的状态查询，不重新提交原截图。正式客户端 `McpSession.wait_batch` 已处理这种继续方式。
+跨帧活动期间，外层批次可能返回 `queued/ACTIVITY_RUNNING`。按外层 `next` 继续 `inspect`，等批次 `completed` 后再执行截图返回的状态查询，不重新提交原截图。正式客户端 `McpSession.wait_batch` 已处理这种继续方式。
 
 左右手分别固定前侧、侧面和下侧视角，`camera_offset` 相对目标腕骨。附件必须使用当前武器网格、实际插槽和已校准 SpawnOffset。输出包含目标骨和曝光值，文件必须使用 `任务目录/图名.png`，位于 `Saved/temp`。该截图入口需要带渲染的 PIE；不用 NullRHI 图像充当验收。
 

@@ -1,6 +1,6 @@
 # 动画通知
 
-通过 `find_tools` 搜索 `editor` 与目标操作，使用 `describe_tool` 读取参数后提交批次。
+通过 `find` 搜索 `editor` 与目标操作，使用 `find` 读取参数后提交批次。
 
 - `inspect_animation_notifies(asset_path)` 读取序列或蒙太奇的通知轨道、类路径、时间与持续时间。
 - `replace_animation_notify_track(asset_path, track_name, events)` 校验完整配置后替换指定轨道并保存。

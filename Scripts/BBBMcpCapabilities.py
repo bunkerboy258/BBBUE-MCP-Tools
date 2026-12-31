@@ -828,17 +828,17 @@ class ToolCatalog:
             return [result]
         normalized = query.casefold().strip()
         if any(word in normalized for word in ("关闭编辑器", "退出编辑器", "关编辑器", "关闭ue", "退出ue", "shutdown_host", "close editor", "quit editor")):
-            result = self.describe("control_task")
+            result = self.describe("control")
             result["arguments"] = {"action": "shutdown_host"}
-            result["call"] = {"tool": "control_task", "arguments": result["arguments"]}
+            result["call"] = {"tool": "control", "arguments": result["arguments"]}
             return [result]
         if any(word in normalized for word in ("干员", "会话占用", "operator", "session occupancy")):
-            result = self.describe("inspect_tasks")
+            result = self.describe("inspect")
             result["arguments"] = {"operators": True}
-            result["call"] = {"tool": "inspect_tasks", "arguments": {"operators": True}}
+            result["call"] = {"tool": "inspect", "arguments": {"operators": True}}
             return [result]
         if any(word in normalized for word in ("当前任务与占用", "编辑器当前状态")):
-            return [self.describe("inspect_tasks")]
+            return [self.describe("inspect")]
         current_map = re.fullmatch(r"(?:查看|读取|查询|检查|获取)?当前(?:关卡|地图)(?:名称|路径)?[？?]?", normalized)
         if current_map and "level_toolset.GetCurrentLevel" in self.tools:
             return [self.describe("level_toolset.GetCurrentLevel")]
@@ -940,7 +940,7 @@ class ToolCatalog:
         entry = _public_entries().get(identity)
         if entry is not None:
             return {"id": identity, "summary": entry["description"], "parameters": copy.deepcopy(entry["inputSchema"]),
-                "access": "read" if identity in {"find_tools", "describe_tool", "inspect_tasks"} else "write", "world": "any", "completion": "observed", "direct": True}
+                "access": "read" if identity in {"find", "inspect"} else "write", "world": "any", "completion": "observed", "direct": True}
         item = self.tools[identity]
         result = {key: item[key] for key in ("id", "summary", "parameters", "access", "world")}
         result.update({key: item[key] for key in ("scope", "completion", "version")})

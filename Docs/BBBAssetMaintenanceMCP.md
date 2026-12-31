@@ -28,7 +28,7 @@ Game 包名允许第三方原始名称中的加号。仍拒绝对象后缀、空
 
 `make_current_editor_level_explicit(expected_package)` 核对 LevelEditorSubsystem 的活动层包名后调用官方 set_current_level_by_name，同步多世界编辑状态下的放置目标；不载入或保存关卡，PIE 中拒绝执行。UE5.8 的 EditorLevelUtils.make_level_current 接受 LevelStreaming，不能直接传入 Level。
 
-Bootstrap 统一注册资产维护工具。通过 `find_tools` 搜索 `assets`，使用 `describe_tool` 获取选中工具的参数。宿主更新在空闲交接窗口进行。
+Bootstrap 统一注册资产维护工具。通过 `find` 搜索 `assets`，使用 `find` 获取选中工具的参数。宿主更新在空闲交接窗口进行。
 
 `BBBAssetMaintenanceToolset.remove_unreferenced_loaded_redirectors(asset_paths)` 仅接受明确的 `/Game/` 包路径，逐项确认已加载对象的精确路径、ObjectRedirector 类型、无引用及可编辑状态，再删除重定向对象。不会通过重定向加载或删除目标资产。
 
@@ -224,9 +224,9 @@ verify_asset_moves 对旧包读取全部注册对象，非主资产规范化后�
 
 迁移返回 ASSET_MOVE_INCOMPLETE 时保留逐包保存结果、真实改名结果和来源摘要。网关通过所属批次的私有 recover_asset_moves 接续保存目标与引用者，再完成已核验空源包的原生清理；公共入口仍为原资产迁移工具。
 
-每个包仅记录其真实保存返回值。单个文件共享冲突保留其它包的成功事实，空源包在目标与引用者保存完成后清理。恢复先核对原文件摘要、实际目标路径和类型、原包子对象及全部组外引用。自动恢复预算耗尽后，原客户端核实 recovery_failure，并调用 control_task(action="recover", batch=...)。
+每个包仅记录其真实保存返回值。单个文件共享冲突保留其它包的成功事实，空源包在目标与引用者保存完成后清理。恢复先核对原文件摘要、实际目标路径和类型、原包子对象及全部组外引用。自动恢复预算耗尽后，原客户端核实 recovery_failure，并调用 control(action="recover", batch=...)。
 
-零级干员使用 `control_task(action="recover", batch=...)` 接管其它会话的故障批次。服务核对终态、故障占用及所属活动，原子转移批次归属并记录原干员与接管干员。原客户端控制权限随归属转移；恢复沿原迁移证据核验、保存及释放资产。
+零级干员使用 `control(action="recover", batch=...)` 接管其它会话的故障批次。服务核对终态、故障占用及所属活动，原子转移批次归属并记录原干员与接管干员。原客户端控制权限随归属转移；恢复沿原迁移证据核验、保存及释放资产。
 
 恢复先执行现有只读迁移核验，目标类型、磁盘文件、旧路径及引用关系全部通过且范围内脏包为空时，直接记录只读完成证据并交接资产。核验未通过或仍有脏包时接续保存与清理。
 

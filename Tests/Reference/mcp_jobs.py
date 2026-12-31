@@ -1,16 +1,17 @@
 import copy
 import secrets
+from Tests.Reference import mcp_pipeline
 import threading
 import time
 
 from MCP.mcp_result import McpBusinessError, public_value, result_artifacts, clean_result_artifacts
 from pathlib import Path
 from MCP.mcp_asset_scope import asset_targets, conflicting_packages
-from MCP.mcp_clients import ClientRegistry
-from MCP.mcp_asset_coordination import AssetCoordination
-from MCP.mcp_scheduler import ordered
+from Tests.Reference.mcp_clients import ClientRegistry
+from Tests.Reference.mcp_asset_coordination import AssetCoordination
+from Tests.Reference.mcp_scheduler import ordered
 from MCP.mcp_response import response
-from MCP.mcp_decision import assess, require_control
+from Tests.Reference.mcp_decision import assess, require_control
 
 
 class JobConflict(McpBusinessError):
@@ -103,7 +104,13 @@ class JobQueue:
 
     def _checkpoint(self, job):
         """/** @param job\t当前批次 @return 单向身份与执行边界的恢复证据 */"""
-        record = {key: copy.deepcopy(job[key]) for key in ("id", "label", "status", "completed", "results", "access", "scoped", "baseline", "dirty", "effects_completed", "code", "failed_index", "timings")}
+        record = {key: copy.deepcopy(job[key]) for key in ("id", "label", "status", "completed", "access", "scoped", "baseline", "dirty", "effects_completed", "code", "failed_index", "timings")}
+        record["results"] = job["results"]
+        record["result_keys"] = job.get("result_keys", [])
+        if "progress" in job:
+            record["progress"] = dict(job["progress"])
+        if "previous_owner" in job:
+            record["previous_owner"] = job["previous_owner"]
         record.update(owner=job["owner"][1:] if job["owner"].startswith("@") else self.clients.digest(job["owner"]),
             operator=job.get("operator"),
             segment_dirty=sorted(job.get("segment_dirty", set(job["baseline"]))), effect_scope=sorted(job.get("effect_scope", set())), save_pending=job.get("save_pending", False),
@@ -115,12 +122,17 @@ class JobQueue:
         for key in ("proof", "execution", "failure", "yield_versions", "cancel_requested", "move_recovery", "recovery_failure", "save_failure", "save_code"):
             if key in job:
                 record[key] = copy.deepcopy(job[key])
-        self.clients.store_job(record)
+        keys = self.clients.store_job(record)
+        job.pop("previous_owner", None)
+        if keys is not None:
+            job["result_keys"] = keys
+            job["results"] = []
 
     def _restore_jobs(self):
         """/** @return 恢复结果与保护范围 以核实流程接续中断写入 */"""
         active = {item["id"] if isinstance(item, dict) else item for item in self.activity.get("activities", [])}
         for record in self.clients.stored_editor_jobs():
+            record.setdefault("results", [])
             if "coordination" not in record:
                 if record["status"] in {"completed", "rejected", "cancelled", "closed"}:
                     self.clients.delete_job(record["id"])
@@ -219,7 +231,7 @@ class JobQueue:
             business["shutdown"] = snapshot.get("shutdown", {})
             hosts = snapshot.get("project_hosts", {})
             business["host_exclusive"] = hosts.get("verified", True) and hosts.get("exclusive", True)
-            business["host_verified"] = True
+            business["host_verified"] = hosts.get("verified", True)
             with self.changed:
                 previous = self.activity
                 if self.host_identity is None:
@@ -248,15 +260,9 @@ class JobQueue:
         finally:
             self.probe_lock.release()
 
-    def submit(self, client, operations, label=""):
-        """/** @param client 客户端 @param operations 完整批次 @param label 阶段用途 @return 即时接收结果 */"""
-        self.touch(client)
-        registration = self.clients.operators.identity(client)
-        event_task = ""
-        with self.clients.condition:
-            current_operator = self.clients.operators.rows.get(self.clients.operators.owner(client))
-            if current_operator and not current_operator.get("ended"):
-                event_task = current_operator.get("task", "")
+    def _prepare_phase(self, job):
+        group = job["phases"].pop(0)
+        operations = mcp_pipeline.resolve(group, job["names"], job, self.clients)
         prepared = self.catalog.prepare(operations)
         self.catalog.verify_host(prepared, self.backend)
         for item in prepared:
@@ -269,6 +275,57 @@ class JobQueue:
         for item in prepared:
             if item["access"] == "write" and item["world"] == "editor" and not item.get("scoped"):
                 raise JobConflict("TOOL_SCOPE_INVALID", {"tool": item["contract"]["id"], "hint": "工具范围声明待维护"})
+        if job["phases"] and any(item["access"] != "read" for item in prepared):
+            raise ValueError("REFERENCE_REQUIRES_READ_PREFIX")
+        return prepared
+
+    def _advance(self, job):
+        job["failed_index"] = job["completed"]
+        try:
+            if job.get("collection"):
+                size = self.clients.result_bytes(job)
+                operations = mcp_pipeline.next_chunk(job["collection"], job["timings"]["operations_seconds"][-1], size, bool(self.queue))
+                prepared = self.catalog.prepare(operations)
+                self.catalog.verify_host(prepared, self.backend)
+                if prepared[0]["access"] != "read":
+                    raise ValueError("WORKFLOW_REQUIRES_READ")
+            else:
+                prepared = self._prepare_phase(job)
+        except ValueError as error:
+            raise McpBusinessError({"status": "rejected", "code": "ARGUMENT_INVALID",
+                "details": str(error), "execution": {"state": "rejected"}}) from error
+        with self.changed:
+            self.assets.release(job["id"])
+            if job.get("cancel_requested") or self.draining:
+                job.update(status="cancelled", code="INTERRUPTED_BEFORE_DISPATCH")
+            else:
+                job["operations"].extend(prepared)
+                job.update(status="queued", failed_index=None, code=None,
+                    access="read" if all(item["access"] == "read" for item in prepared) else "write",
+                    scoped=all(item.get("scoped", item["access"] == "read") for item in prepared),
+                    targets=set().union(*(asset_targets(item.get("targets", [])) for item in prepared)))
+                self.queue.append(job["id"])
+            self._signal()
+
+    def submit(self, client, operations, label=""):
+        """/** @param client 客户端 @param operations 完整批次 @param label 阶段用途 @return 即时接收结果 */"""
+        self.touch(client)
+        registration = self.clients.operators.identity(client)
+        event_task = ""
+        with self.clients.condition:
+            current_operator = self.clients.operators.rows.get(self.clients.operators.owner(client))
+            if current_operator and not current_operator.get("ended"):
+                event_task = current_operator.get("task", "")
+        collection = operations if isinstance(operations, dict) and "workflow" in operations else None
+        if collection:
+            phases, names = [], {}
+            prepared = self.catalog.prepare(mcp_pipeline.next_chunk(collection))
+            self.catalog.verify_host(prepared, self.backend)
+            if prepared[0]["access"] != "read":
+                raise ValueError("WORKFLOW_REQUIRES_READ")
+        else:
+            phases, names = mcp_pipeline.phases(operations, self.catalog)
+            prepared = self._prepare_phase({"phases": phases, "names": names, "owner": client})
         with self.changed:
             if registration is not None:
                 current = self.clients.operators.require(client)
@@ -280,7 +337,7 @@ class JobQueue:
             if len(self.queue) >= 64 or len(self.jobs) >= 256:
                 raise JobConflict("QUEUE_CAPACITY", {"next": None})
             identity = secrets.token_hex(8)
-            job = {"id": identity, "owner": client, "label": label, "operations": prepared,
+            job = {"id": identity, "owner": client, "label": label, "operations": prepared, "phases": phases, "names": names,
                 "status": "queued", "completed": 0, "results": [], "submitted_at": self.clock(),
                 "access": "read" if all(item["access"] == "read" for item in prepared) else "write",
                 "targets": set().union(*(asset_targets(item.get("targets", [])) for item in prepared)) if all(item.get("scoped", item["access"] == "read") for item in prepared) else set(),
@@ -290,6 +347,9 @@ class JobQueue:
                 "code": None, "failed_index": None, "uncertain": set(), "host": self.host_identity,
                 "operator": self.clients.operators.identity(client), "event_task": event_task or label,
                 "event_source": "panel" if event_task == "面板调度" else "ai"}
+            if collection:
+                job["collection"] = collection
+                job["progress"] = {"workflow": collection["workflow"], "processed": 0, "total": len(collection["targets"])}
             self.jobs[identity] = job
             self.queue.append(identity)
             self._signal()
@@ -415,7 +475,7 @@ class JobQueue:
                     break
                 if job["code"] != reason:
                     job["code"] = reason
-                    self._event(job, "batch_blocked", "submit_batch", code=reason, batch=job["id"])
+                    self._event(job, "batch_blocked", "run", code=reason, batch=job["id"])
                     self._signal()
             recoveries = [self.jobs[identity] for identity, claim in self.assets.claims.items()
                 if claim["phase"] == "fault" and claim["retry_at"] is not None and claim["retry_at"] <= now
@@ -464,7 +524,7 @@ class JobQueue:
         operation = {}
         if not job.get("event_started"):
             job["event_started"] = True
-            self._event(job, "batch_start", "submit_batch")
+            self._event(job, "batch_start", "run")
         if job.get("yield_versions") is not None and job.pop("yield_versions") != self._saved_versions(job):
             with self.changed:
                 job.update(status="failed", code="RESUME_ASSET_CHANGED", execution="partial")
@@ -493,7 +553,7 @@ class JobQueue:
                         raise JobConflict("EDITOR_WORLD_CHANGED")
                 reason = self._reason(job, current)
                 if reason:
-                    self._event(job, "batch_blocked", "submit_batch", code=reason)
+                    self._event(job, "batch_blocked", "run", code=reason)
                     with self.changed:
                         job["status"], job["code"] = "queued", reason
                         self.queue.append(job["id"])
@@ -519,7 +579,7 @@ class JobQueue:
                 job["failed_index"] = index
                 job["effect_scope"] = asset_targets(operation.get("targets", []))
                 contract = operation["contract"]
-                event_step = (index + 1, len(job["operations"]))
+                event_step = (index + 1, len(job["operations"]) + sum(map(len, job.get("phases", []))))
                 start_pie = contract["name"] == "StartPIE" or contract.get("action") == "start_pie"
                 stop_pie = contract["name"] == "StopPIE" or contract.get("action") == "stop_pie"
                 if operation["world"] == "pie" and not self.activity.get("pie_active"):
@@ -556,12 +616,17 @@ class JobQueue:
                 job["timings"]["operations_seconds"].append(self.clock() - called_at)
                 if hasattr(self.backend, "project"):
                     result = result_artifacts(result, Path(self.backend.project) / "Saved/temp/McpResults" / job["id"])
-                job["results"].append(public_value(result))
-                job["completed"] += 1
+                output = public_value(result)
+                del result
                 self._event(job, "step_complete", contract["id"], step=event_step,
                     duration_ms=(time.monotonic() - event_started_at) * 1000)
                 with self.changed:
+                    job["results"].append(output)
+                    job["completed"] += 1
+                    if job.get("collection"):
+                        job["progress"]["processed"] = job["collection"]["offset"]
                     self._checkpoint(job)
+                del output
                 if operation["access"] != "read":
                     job["effects_completed"] += 1
                 if start_pie or stop_pie:
@@ -591,6 +656,10 @@ class JobQueue:
                     if job["await_activity"]:
                         self._yield_activity(job, snapshot)
                         return
+            if job.get("phases") or (job.get("collection") and job["progress"]["processed"] < job["progress"]["total"]):
+                self._advance(job)
+                return
+            job.pop("collection", None)
             current = self.observe(force=job["access"] != "read")
             if job["access"] != "read" and not current["host_verified"]:
                 raise RuntimeError("HOST_UNVERIFIED")
@@ -601,7 +670,7 @@ class JobQueue:
         except JobConflict as error:
             step_pending = bool(operation) and isinstance(job.get("failed_index"), int) and job["completed"] <= job["failed_index"]
             self._event(job, "step_blocked" if step_pending else "batch_blocked",
-                operation.get("contract", {}).get("id", "submit_batch") if step_pending else "submit_batch",
+                operation.get("contract", {}).get("id", "run") if step_pending else "run",
                 code=error.value.get("code"),
                 step=(job["failed_index"] + 1, len(job["operations"])) if step_pending else None)
             if job["effects_completed"]:
@@ -622,7 +691,7 @@ class JobQueue:
             state = error.value.get("execution", {}).get("state")
             step_pending = bool(operation) and isinstance(job.get("failed_index"), int) and job["completed"] <= job["failed_index"]
             self._event(job, ("step_blocked" if state == "rejected" else "step_error") if step_pending else "batch_error",
-                operation.get("contract", {}).get("id", "submit_batch") if step_pending else "submit_batch",
+                operation.get("contract", {}).get("id", "run") if step_pending else "run",
                 code=error.value.get("code", "TOOL_FAILED"),
                 step=(job["failed_index"] + 1, len(job["operations"])) if step_pending else None)
             job["failure"] = copy.deepcopy(error.value)
@@ -675,7 +744,7 @@ class JobQueue:
         except Exception as error:
             step_pending = bool(operation) and isinstance(job.get("failed_index"), int) and job["completed"] <= job["failed_index"]
             self._event(job, "step_error" if step_pending else "batch_error",
-                operation.get("contract", {}).get("id", "submit_batch") if step_pending else "submit_batch",
+                operation.get("contract", {}).get("id", "run") if step_pending else "run",
                 code="EXECUTION_UNVERIFIED", step=(job["failed_index"] + 1, len(job["operations"])) if step_pending else None)
             job["failure"] = {"error": str(error), "type": type(error).__name__}
             if operation.get("access") == "read" and job["effects_completed"]:
@@ -839,7 +908,7 @@ class JobQueue:
             job.pop("save_code", None)
             job.setdefault("proof", {})["dirty"] = []
             job["timings"]["total_seconds"] = self.clock() - job["submitted_at"]
-            self._event(job, "batch_error" if failed else "batch_complete", "submit_batch",
+            self._event(job, "batch_error" if failed else "batch_complete", "run",
                 code=job.get("code"), duration_ms=job["timings"]["total_seconds"] * 1000, batch=job["id"])
             self.assets.release(job["id"])
             for identity, claim in list(self.assets.claims.items()):
@@ -1019,7 +1088,7 @@ class JobQueue:
             with self.changed:
                 if self.draining:
                     raise JobConflict("HOST_DRAINING")
-                if self.queue or self.writer or self.assets.claims or self.activity.get("pie_active") or self.activity.get("worlds") or self.activity.get("activities") or self.activity.get("dirty_packages"):
+                if self.queue or self.writer or self.call_active or any(job["status"] == "running" for job in self.jobs.values()) or self.assets.claims or self.activity.get("pie_active") or self.activity.get("worlds") or self.activity.get("activities") or self.activity.get("dirty_packages"):
                     raise JobConflict("HOST_BUSY")
                 self.draining = True
                 self.shutdown_requested = True
@@ -1033,7 +1102,7 @@ class JobQueue:
                     self._signal()
                 raise
             return {"status": "shutdown_requested", "process_id": self.activity["process_id"],
-                "next": {"tool": "inspect_tasks", "arguments": {"wait_seconds": 2}}}
+                "next": {"tool": "inspect", "arguments": {"wait_seconds": 2}}}
         cancel_scope = None
         with self.changed:
             job = self.jobs.get(batch)
@@ -1062,6 +1131,7 @@ class JobQueue:
                     if job["activities"] & set(self.activity_owners) or self.pie_batch == batch:
                         raise JobConflict("OWNED_ACTIVITY_PENDING")
                     previous_operator = job.get("operator")
+                    job["previous_owner"] = self.clients.operators.owner(job["owner"])
                     job["owner"] = client
                     job["operator"] = self.clients.operators.identity(client)
                     self.clients.operators.record(client, "takeover_recovery", batch,
@@ -1093,6 +1163,8 @@ class JobQueue:
                     raise JobConflict("BATCH_ACTIVE")
                 if batch in self.assets.claims:
                     job["results"] = []
+                    job["result_keys"] = []
+                    self._checkpoint(job)
                     self._clean_outputs(batch)
                     self._signal()
                     return {"batch": batch, "status": "closed", "asset_recovery": "automatic"}
@@ -1110,6 +1182,8 @@ class JobQueue:
         result["operator"] = self.clients.operators.identity(job["owner"])
         result["level"] = self.clients.operators.level(job["owner"])
         result["revision"] = job.get("revision", 0)
+        if "progress" in job:
+            result["progress"] = dict(job["progress"])
         result["owned_activities"] = sorted(key for key, owner in self.activity_owners.items() if owner == job["owner"])
         result["host"] = {"verified": self.activity.get("host_verified", False)}
         if job["code"]:
@@ -1139,7 +1213,7 @@ class JobQueue:
             if job.get("recovery_failure"):
                 result["recovery_failure"] = copy.deepcopy(job["recovery_failure"])
         if not summary and (detail or job["status"] in {"completed", "failed", "rejected", "cancelled", "closed"}):
-            result["results"] = copy.deepcopy(job["results"])
+            result.update(self.clients.result_view(job, full=detail))
         if detail:
             result.update({"dirty": list(job["dirty"]), "failed_index": job["failed_index"]})
             result["timings"] = copy.deepcopy(job.get("timings", {}))
@@ -1222,7 +1296,7 @@ class JobQueue:
                         result["next"] = result["batch"]["next"]
                     if detail:
                         result["evidence"] = copy.deepcopy(self.activity)
-                        result["batches"] = [{**self._job_view(job), "label": job["label"]} for job in self.jobs.values() if job["owner"] == client]
+                        result["batches"] = [{**self._job_view(job, summary=True), "label": job["label"]} for job in self.jobs.values() if job["owner"] == client]
                     if self.draining:
                         result["next"] = None
                     return response(result)

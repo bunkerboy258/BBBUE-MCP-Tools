@@ -20,7 +20,7 @@ def response(value):
     result.setdefault("next", None)
     active = result.get("status") in {"queued", "running", "waiting", "cancelling", "connecting", "offline", "unresponsive", "draining"} or result.get("recovering", False)
     recovery = result.get("assets", {}).get("phase") == "fault"
-    transient = result.get("code") in {"HOST_UNVERIFIED", "EXECUTION_UNVERIFIED", "GATEWAY_RESTARTED", "EDITOR_OFFLINE", "EDITOR_CONNECTING", "HOST_BUSY", "HOST_DRAINING", "BATCH_ACTIVE", "TEST_HOST_STARTING", "TEST_BATCH_ACTIVE", "OWNED_ACTIVITY_PENDING"}
+    transient = result.get("code") in {"HOST_UNVERIFIED", "EXECUTION_UNVERIFIED", "GATEWAY_RESTARTED", "EDITOR_OFFLINE", "EDITOR_CONNECTING", "HOST_BUSY", "HOST_DRAINING", "BATCH_ACTIVE", "OWNED_ACTIVITY_PENDING"}
     if active or recovery or transient:
         arguments = {}
         if result.get("batch") and isinstance(result["batch"], str) and (active or recovery):
@@ -28,7 +28,7 @@ def response(value):
         if "revision" in result:
             arguments["after_revision"] = result["revision"]
             arguments["wait_seconds"] = min(30, result.get("retry_after_seconds", 30))
-        result["next"] = next_call("inspect_tasks", **arguments)
+        result["next"] = next_call("inspect", **arguments)
     blocked = result.get("blocked")
     if isinstance(blocked, dict):
         blocked = dict(blocked)
@@ -40,13 +40,13 @@ def response(value):
         if not recovery:
             result["next"] = failure.get("next")
     if result.get("code") == "OPERATOR_REQUIRED":
-        result["next"] = next_call("manage_operator", task="编辑器任务")
+        result["next"] = next_call("control", action="join", task="编辑器任务")
         result["needs"] = [{"path": "/arguments/task", "rule": "登记任务", "schema": {"type": "string", "minLength": 1, "maxLength": 20}}]
     if result.get("code") == "OPERATOR_LEVEL_REQUIRED":
-        result["next"] = next_call("manage_operator", action="update", level=result.get("required_level", 0))
-        result["needs"] = [{"path": "/arguments/level", "rule": "明确管理任务通过manage_operator设置对应等级", "schema": {"const": result.get("required_level", 0)}}]
+        result["next"] = next_call("control", action="update", level=result.get("required_level", 0))
+        result["needs"] = [{"path": "/arguments/level", "rule": "明确管理任务通过control设置对应等级", "schema": {"const": result.get("required_level", 0)}}]
     if recovery and result.get("assets", {}).get("retry_at") is None and isinstance(result.get("batch"), str):
-        result["next"] = next_call("control_task", action="recover", batch=result["batch"])
+        result["next"] = next_call("control", action="recover", batch=result["batch"])
         result["hint"] = "自动恢复已暂停；核对 recovery_failure 后接续原批次恢复"
     return result
 
@@ -102,5 +102,5 @@ def argument_failure(details, schema, tool, operation=None, prefix="/arguments")
         result["operation"] = operation
     if len(json.dumps(expected, ensure_ascii=False).encode()) > 2048:
         result["needs"][0]["schema"] = {key: expected[key] for key in ("type", "required", "enum") if key in expected}
-        result["next"] = next_call("describe_tool", tool=tool)
+        result["next"] = next_call("find", tool=tool)
     return result

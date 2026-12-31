@@ -82,9 +82,9 @@ class AutomaticFinalizationTests(unittest.TestCase):
     def test_public_control_has_single_lifecycle(self):
         """/** @return 公开协议保留提交 等待与交付 */"""
         tools = {item["name"]: item for item in public_tools()}
-        self.assertNotIn("completion", tools["submit_batch"]["inputSchema"]["properties"])
-        self.assertEqual(tools["control_task"]["inputSchema"]["properties"]["action"]["enum"], [
-            "cancel", "close", "recover", "shutdown_host", "inspect_dialog", "respond_dialog",
+        self.assertNotIn("completion", tools["run"]["inputSchema"]["properties"])
+        self.assertEqual(tools["control"]["inputSchema"]["properties"]["action"]["enum"], [
+            "join", "update", "finish", "cancel", "close", "recover", "shutdown_host", "inspect_dialog", "respond_dialog",
             "pause_operator", "resume_operator", "cancel_blocker", "terminate_host"])
 
     def test_expired_pie_owner_is_cleaned_up_automatically(self):

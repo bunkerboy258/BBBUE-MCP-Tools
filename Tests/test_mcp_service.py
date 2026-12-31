@@ -21,7 +21,7 @@ from MCP.mcp_call import McpSession
 from MCP.mcp_host_registry import HostRegistry, RegistryGuard, atomic_json, process_identity, project_key
 from MCP.mcp_project_host import project_identity
 from MCP.mcp_result import McpBusinessError
-from MCP.mcp_service import McpService, ProjectRuntime, ensure_service, make_service_server, service_health
+from Tests.Reference.mcp_service import McpService, ProjectRuntime, ensure_service, make_service_server, service_health
 from MCP.mcp_source_version import source_version
 from test_mcp_task_gateway import FakeBackend, fixtures, operation
 
@@ -66,8 +66,8 @@ class ServiceTests(unittest.TestCase):
         self.url = "http://127.0.0.1:" + str(self.port) + "/mcp"
         self.addCleanup(self.close_service)
         self.catalog = fixtures()[1]
-        self.patches = [patch("MCP.mcp_service.UnrealBackend", ConnectedBackend),
-                        patch("MCP.mcp_service.ToolCatalog", return_value=self.catalog)]
+        self.patches = [patch("Tests.Reference.mcp_service.UnrealBackend", ConnectedBackend),
+                        patch("Tests.Reference.mcp_service.ToolCatalog", return_value=self.catalog)]
         for item in self.patches:
             item.start()
             self.addCleanup(item.stop)
@@ -95,8 +95,8 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(state["connection"], "offline")
             self.assertEqual(state["service"], "ready")
             self.assertIsNone(state["host"]["process_id"])
-            self.assertEqual(len(client._post("tools/list", {})["result"]["tools"]), 6)
-        self.assertEqual(service_health(self.url)["protocol"], 6)
+            self.assertEqual({row["name"] for row in client._post("tools/list", {})["result"]["tools"]}, {"find", "run", "inspect", "control"})
+        self.assertEqual(service_health(self.url)["protocol"], 7)
 
     def test_get_mcp_declines_sse_without_ending_session(self):
         """/** @return GET 入口返回 405 不把缺少 SSE 当成会话丢失 */"""
@@ -119,7 +119,7 @@ class ServiceTests(unittest.TestCase):
         event_url = "http://127.0.0.1:" + str(self.port) + "/events?after=0&limit=20"
         with urlopen(event_url, timeout=3) as result:
             feed = json.load(result)
-        calls = [row for row in feed["events"] if row["tool"] == "find_tools"]
+        calls = [row for row in feed["events"] if row["tool"] == "find"]
         self.assertEqual([row["kind"] for row in calls], ["start", "complete"])
         self.assertTrue(all(row["source"] == "ai" and row["task"] == "查找工具" for row in calls))
         self.assertTrue(all(row["project"] == self.service.default for row in calls))
@@ -215,7 +215,7 @@ class ServiceTests(unittest.TestCase):
             with self.assertRaises(McpBusinessError) as raised:
                 client.submit_batch([operation("read", asset="/Game/A")])
             self.assertEqual(raised.exception.value["code"], "EDITOR_OFFLINE")
-            self.assertEqual(raised.exception.value["next"]["tool"], "inspect_tasks")
+            self.assertEqual(raised.exception.value["next"]["tool"], "inspect")
             self.assertEqual(raised.exception.value["retry_after_seconds"], 2)
 
     def test_origin_requests_are_rejected(self):
@@ -242,50 +242,27 @@ class ServiceTests(unittest.TestCase):
 
     def test_active_pie_is_adopted_after_service_restart_without_replay(self):
         self.attach(101)
-        backend = FakeBackend()
-        backend.process_id = 201
-        backend.loaded_source_version = source_version()
-        backend.state["process_id"] = 201
-        host = types.SimpleNamespace(backend=backend, close=lambda: backend.state.update(pie_active=False, worlds=[]))
         jobs = self.runtime.gateway.jobs
-        jobs.factory = lambda batch, options: host
-        jobs.version = lambda record: {"digest": "same"}
         owner = jobs.connect()
-        result = jobs.submit(owner, [operation("StartPIE")], environment="test", test_options={"map": "/Game/Test"})
+        result = jobs.submit(owner, [operation("StartPIE")])
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            result = jobs.inspect(owner, result["batch"])
-            if result["status"] == "completed":
-                break
-            time.sleep(0.02)
+        while time.monotonic() < deadline and result["status"] != "completed":
+            result = jobs.inspect(owner, result["batch"], after_revision=result["revision"], wait_seconds=1)
         self.assertEqual(result["status"], "completed")
-        jobs.detach()
-        for context in jobs.contexts.values():
-            context["thread"].join(3)
-        second = ProjectRuntime(self.project, self.registry)
-        second._restore_test = lambda batch, options, pid: host
-        second._version = lambda record: {"digest": "same"}
-        try:
-            second.reconcile()
-            self.assertEqual(second.state, "ready", second.error)
-            second.connect(owner)
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and second.gateway.jobs.contexts[result["test_host"]]["state"] != "running":
-                time.sleep(0.02)
-            second.state = "offline"
-            end = second.submit(owner, [operation("StopPIE")], environment="test", test_host=result["test_host"])
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                end = second.inspect(owner, end["batch"])
-                if end["status"] == "completed":
-                    break
-                time.sleep(0.02)
-            self.assertEqual(end["status"], "completed")
-            self.assertEqual(sum(name == "StartPIE" for name, arguments in backend.calls), 1)
-        finally:
-            if second.gateway:
-                second.gateway.jobs.close()
-            second.clients.close()
+        jobs.close()
+        from Tests.Reference.mcp_jobs import JobQueue
+        from Tests.Reference.mcp_clients import ClientRegistry
+        clients = ClientRegistry(state_path=Path(self.temp.name) / "Saved/McpState/gateway.sqlite")
+        self.addCleanup(clients.close)
+        second = JobQueue(jobs.backend, self.catalog, clients=clients, start_worker=False)
+        self.addCleanup(second.close)
+        self.assertEqual(second.connect(owner), owner)
+        self.assertEqual(second.pie_owner, owner)
+        self.assertEqual(second.pie_batch, result["batch"])
+        end = second.submit(owner, [operation("StopPIE")])
+        second.run_once()
+        self.assertEqual(second.inspect(owner, end["batch"])["status"], "completed")
+        self.assertEqual(sum(name == "StartPIE" for name, _ in jobs.backend.calls), 1)
 
 
 class RegistryTests(unittest.TestCase):
@@ -317,9 +294,15 @@ class RegistryTests(unittest.TestCase):
                                    "backend_url": "private-secret"} for pid in (1, 2)}
         registry.selected[project] = 1
         guard = RegistryGuard(registry, project, 1)
-        self.assertTrue(guard.inspect()["exclusive"])
+        self.assertFalse(guard.inspect()["exclusive"])
         self.assertEqual(registry.public()[1]["state"], "waiting_assignment")
         self.assertNotIn("private-secret", json.dumps(registry.public()))
+        del registry.hosts[2]
+        self.assertFalse(guard.inspect()["exclusive"])
+        registry.discovered[1]["project_root"] = project_identity("other")
+        self.assertTrue(guard.inspect()["exclusive"])
+        registry.error = "PROCESS_DISCOVERY_FAILED"
+        self.assertFalse(guard.inspect()["exclusive"])
 
     def test_occupied_nonservice_port_preserves_listener(self):
         with socket.socket() as listener, tempfile.TemporaryDirectory() as temp:
@@ -329,69 +312,6 @@ class RegistryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "SERVICE_HANDOVER_REQUIRED"):
                     ensure_service(port=listener.getsockname()[1], directory=temp)
             self.assertGreater(listener.fileno(), 0)
-
-
-class ServiceProcessTests(unittest.TestCase):
-    """/** 在独立端口验证真实服务进程和自动启动 */"""
-
-    def test_two_clients_start_one_service_and_recover_after_restart(self):
-        from concurrent.futures import ThreadPoolExecutor
-        from MCP.mcp_service import configuration
-        with tempfile.TemporaryDirectory() as temp, socket.socket() as reserve:
-            reserve.bind(("127.0.0.1", 0))
-            port = reserve.getsockname()[1]
-            reserve.close()
-            project = Path(temp) / "Game.uproject"
-            project.write_text("{}")
-            directory = Path(temp) / "service"
-            configuration(project, port, directory)
-            url = "http://127.0.0.1:" + str(port) + "/mcp"
-            pid = None
-            try:
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    results = list(pool.map(lambda _: ensure_service(project, port, directory=directory), range(2)))
-                self.assertEqual(results[0]["process_id"], results[1]["process_id"])
-                pid = results[0]["process_id"]
-                with McpSession(url, 5) as client:
-                    state = client.inspect_tasks()
-                    self.assertEqual(state["connection"], "offline")
-                    key = client.client_key
-                os.kill(pid, 15)
-                deadline = time.monotonic() + 5
-                while process_identity(pid) is not None and time.monotonic() < deadline:
-                    time.sleep(0.1)
-                with patch.dict(os.environ, {"BBB_MCP_SERVICE_DIRECTORY": str(directory)}):
-                    with McpSession(url, 5, client_key=key) as client:
-                        self.assertTrue(client._identity_recovered)
-                        self.assertEqual(client.inspect_tasks()["service"], "ready")
-                pid = service_health(url)["process_id"]
-            finally:
-                if pid and process_identity(pid):
-                    os.kill(pid, 15)
-                    deadline = time.monotonic() + 5
-                    while process_identity(pid) is not None and time.monotonic() < deadline:
-                        time.sleep(0.1)
-
-    def test_restricted_test_process_survives_controller_exit_and_is_reclaimed(self):
-        from MCP.mcp_test_process import TestProcess
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp) / "abcdef1234567890"
-            directory.mkdir()
-            script = "\n".join([
-                "import os,sys,json", "sys.path.insert(0,sys.argv[1])",
-                "from MCP.mcp_test_process import TestProcess", "from MCP.mcp_host_registry import process_identity",
-                "p=TestProcess([sys.executable,'-B','-c','import time;time.sleep(30)'],sys.argv[2],os.environ)",
-                "print(json.dumps(process_identity(p.pid)),flush=True)"])
-            result = subprocess.run([sys.executable, "-B", "-c", script, str(Path(__file__).resolve().parents[1] / "Scripts"), str(directory)],
-                capture_output=True, text=True, timeout=15)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            identity = json.loads(result.stdout)
-            handle = TestProcess.adopt(identity["process_id"], identity["created"], directory.name)
-            try:
-                self.assertIsNone(handle.poll())
-            finally:
-                handle.close()
-            self.assertIsNone(process_identity(identity["process_id"]))
 
 
 if __name__ == "__main__":

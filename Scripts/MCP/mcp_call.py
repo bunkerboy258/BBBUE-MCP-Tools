@@ -209,7 +209,7 @@ class McpSession:
                     if attempt or self.private_backend or method == "initialize":
                         raise RuntimeError("TRANSPORT_UNCERTAIN: inspect_tasks") from error
                     self._initialize()
-                    if method == "tools/call" and parameters.get("name") in {"submit_batch", "control_task", "manage_operator"} and not self._identity_recovered:
+                    if method == "tools/call" and parameters.get("name") in {"run", "control"} and not self._identity_recovered:
                         raise RuntimeError("TRANSPORT_UNCERTAIN: inspect_tasks") from error
             if result.get("error"):
                 raise RuntimeError("PROTOCOL_ERROR: " + json.dumps(result["error"], ensure_ascii=False))
@@ -226,10 +226,7 @@ class McpSession:
     def request(self, name, arguments):
         """/** @param name 工具名 @param arguments 参数 @return 一次解码后的业务结果 */"""
         parameters = {"name": name, "arguments": arguments}
-        if not self.private_backend and name == "submit_batch" and self.operator is None:
-            label = (arguments.get("label") or "编辑器任务").replace("\r", " ").replace("\n", " ").strip()
-            self.manage_operator(task=label[:20] or "编辑器任务")
-        if not self.private_backend and name in {"submit_batch", "control_task", "manage_operator"}:
+        if not self.private_backend and name in {"run", "control"}:
             parameters["_meta"] = {"bbb/request_id": uuid.uuid4().hex}
         result = self._post("tools/call", parameters)
         version = result["result"].get("_meta", {}).get("bbb/catalog_version")
@@ -242,7 +239,7 @@ class McpSession:
             if error.value.get("code") in {"OPERATOR_REQUIRED", "OPERATOR_DRAINING"}:
                 self.operator = None
             raise
-        if name == "manage_operator" and arguments.get("operator") is None:
+        if name == "control" and arguments.get("action") in {"join", "update", "finish"} and arguments.get("operator") is None:
             self.operator = value if arguments.get("action") != "finish" else None
         return value
 
@@ -252,26 +249,33 @@ class McpSession:
         for name, value in (("task", task), ("level", level), ("operator", operator)):
             if value is not None:
                 arguments[name] = value
-        return self.request("manage_operator", arguments)
+        return self.request("control", arguments)
 
     def find_tools(self, query, limit=3):
         """/** @param query 目标关键字 @param limit 上限 @return 精简候选 */"""
-        result = self.request("find_tools", {"query": query, "limit": limit})
+        result = self.request("find", {"query": query, "limit": limit})
         for item in result:
-            if "parameters" in item:
+            if "parameters" in item and "id" in item:
                 self._cache[item["id"]] = copy.deepcopy(item)
         return result
 
     def describe_tool(self, tool):
         """/** @param tool 稳定 ID @return 单工具参数 */"""
         if tool not in self._cache:
-            self._cache[tool] = self.request("describe_tool", {"tool": tool})
+            self._cache[tool] = self.request("find", {"tool": tool})
         return copy.deepcopy(self._cache[tool])
 
     def submit_batch(self, operations, label="", await_seconds=2):
         """/** @param operations 有序操作 @param label 阶段用途 @return 即时批次编号 */"""
         arguments = {"operations": operations, "label": label, "await_seconds": await_seconds}
-        return self.request("submit_batch", arguments)
+        return self._complete_result(self.request("run", arguments))
+
+    def _complete_result(self, value):
+        """/** @param value 终态摘要 @return 调用脚本消费的完整结果 */"""
+        if value.get("result") and value.get("result") == value.get("batch") and "step_count" in value:
+            value["results"] = [self.request("inspect", {"result": value["result"], "step": step, "view": "full"})["value"]
+                                for step in range(value["step_count"])]
+        return value
 
     def inspect_tasks(self, batch=None, detail=False, after_revision=None, wait_seconds=0, operators=False):
         """/** @param batch 批次 @param detail 按需证据 @param after_revision 业务版本 @param wait_seconds 等待上限 @return 状态 */"""
@@ -282,7 +286,7 @@ class McpSession:
             arguments["batch"] = batch
         if after_revision is not None:
             arguments["after_revision"] = after_revision
-        return self.request("inspect_tasks", arguments)
+        return self.request("inspect", arguments)
 
     def control_task(self, action, batch=None, operator=None, lease_seconds=None, host=None, dialog=None, button=None):
         """/** @param action 控制动作 @param batch 批次 @return 控制结果 */"""
@@ -292,7 +296,7 @@ class McpSession:
         for name, value in (("operator", operator), ("lease_seconds", lease_seconds), ("host", host), ("dialog", dialog), ("button", button)):
             if value is not None:
                 arguments[name] = value
-        return self.request("control_task", arguments)
+        return self.request("control", arguments)
 
     def wait_batch(self, batch, timeout_seconds=600):
         """/** @param batch 批次编号 @param timeout_seconds 等待上限 @return 终态与结果 */"""
@@ -302,13 +306,13 @@ class McpSession:
             arguments["wait_seconds"] = min(arguments.get("wait_seconds", 30), max(0, deadline - time.monotonic()))
             value = self.inspect_tasks(**arguments)
             if value["status"] in {"completed", "rejected", "failed", "cancelled", "closed"} and not value.get("recovering") and value.get("assets", {}).get("phase") != "fault":
-                return value
+                return self._complete_result(value)
             if value.get("code") == "EDITOR_DIALOG_OPEN":
                 return value
             action = value.get("next")
-            if isinstance(action, dict) and action.get("tool") == "control_task" and action.get("arguments") == {"action": "recover", "batch": batch}:
+            if isinstance(action, dict) and action.get("tool") == "control" and action.get("arguments") == {"action": "recover", "batch": batch}:
                 return value
-            if not isinstance(action, dict) or action.get("tool") != "inspect_tasks" or action.get("arguments", {}).get("batch") != batch:
+            if not isinstance(action, dict) or action.get("tool") != "inspect" or action.get("arguments", {}).get("batch") != batch:
                 raise RuntimeError("BATCH_CONTINUATION_INVALID")
             arguments = dict(action["arguments"])
             arguments["detail"] = False
@@ -332,6 +336,8 @@ class McpSession:
             if value.get("status") in {"failed", "rejected", "cancelled"} and not value.get("recovering"):
                 raise McpBusinessError(value)
             verified = value.get("host", {}).get("verified", value.get("host_state", {}).get("verified", False))
+            if batch and "owned_activities" not in value and value.get("status") == "completed":
+                return self.wait_activity(activity, timeout_seconds=max(0, deadline - time.monotonic()))
             if verified and "owned_activities" in value and activity not in value["owned_activities"] and value.get("status") not in {"queued", "running"}:
                 return value
             revision = value.get("revision")
@@ -357,14 +363,14 @@ class McpSession:
 def main():
     """/** @return 执行一个公开请求 */"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("tool", choices=("manage_operator", "find_tools", "describe_tool", "submit_batch", "inspect_tasks", "control_task"))
+    parser.add_argument("tool", choices=("find", "run", "inspect", "control"))
     parser.add_argument("arguments", type=json.loads)
     parser.add_argument("--url", default=os.environ.get("BBB_MCP_URL"))
     parser.add_argument("--client-state", default=os.environ.get("BBB_MCP_CLIENT_STATE"))
     parser.add_argument("--task")
     parser.add_argument("--level", type=int, choices=(0, 1, 2))
     arguments = parser.parse_args()
-    if arguments.tool in {"manage_operator", "submit_batch", "control_task"} or arguments.arguments.get("batch"):
+    if arguments.tool in {"run", "control"} or arguments.arguments.get("batch"):
         if not arguments.client_state:
             parser.error("此请求需要当前客户端专属 --client-state 文件")
     state_path = Path(arguments.client_state).resolve() if arguments.client_state else None

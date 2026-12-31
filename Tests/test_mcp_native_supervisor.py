@@ -1,106 +1,91 @@
-import json
+import os
 from pathlib import Path
-import subprocess
+import secrets
+import socket
 import sys
 import tempfile
-import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-EXECUTABLE = ROOT / "Binaries/BBBMcpSupervisor.exe"
+sys.path.insert(0, str(ROOT / "Scripts"))
+from MCP import mcp_service
+from MCP.mcp_call import McpSession
+from MCP.mcp_host_registry import project_key
+
+BIN = Path(os.environ.get("BBB_TEST_BIN", ROOT / "Binaries"))
 
 
-@unittest.skipUnless(sys.platform == "win32" and EXECUTABLE.exists(), "需要已构建的 Windows 原生守护程序")
-class NativeSupervisorTests(unittest.TestCase):
-    """/** 原生守护程序只接受明确的本机健康身份 */"""
-
-    def probe(self, payload, status=200):
-        """/** @param payload 健康响应 @param status HTTP 状态 @return 原生检查退出码 */"""
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def log_message(self, *arguments):
-                pass
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            return subprocess.run([
-                str(EXECUTABLE), "--python", sys.executable, "--script",
-                str(ROOT / "Scripts/MCP/mcp_service.py"), "--directory", str(ROOT),
-                "--port", str(server.server_port), "--once",
-            ], timeout=8, creationflags=subprocess.CREATE_NO_WINDOW).returncode
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join()
-
-    def test_healthy_protocol(self):
-        self.assertEqual(0, self.probe(json.dumps({"service": "BBB-MCP", "protocol": 6}).encode()))
-
-    def test_rejects_foreign_service(self):
-        self.assertEqual(1, self.probe(b'{"service":"other","protocol":6}'))
-
-    def test_rejects_wrong_protocol_type(self):
-        self.assertEqual(1, self.probe(b'{"service":"BBB-MCP","protocol":"6"}'))
-
-    def test_rejects_malformed_json(self):
-        self.assertEqual(1, self.probe(b'{"service":"BBB-MCP","protocol":6'))
-
-    def test_rejects_http_error(self):
-        self.assertEqual(1, self.probe(b'{"service":"BBB-MCP","protocol":6}', 503))
-
-    def test_rejects_oversized_response(self):
-        self.assertEqual(1, self.probe(b' ' * 65537))
-
-    def test_rejects_invalid_port(self):
-        result = subprocess.run([str(EXECUTABLE), "--port", "65536"], timeout=5,
-            creationflags=subprocess.CREATE_NO_WINDOW)
-        self.assertEqual(2, result.returncode)
-
-    def test_recovers_with_quoted_paths(self):
-        temporary_root = Path(r"E:\BBB_Evac\Saved\temp")
-        with tempfile.TemporaryDirectory(prefix="McpNativeRecovery-", dir=temporary_root) as temporary:
-            directory = Path(temporary) / "原生守护 路径检查"
-            directory.mkdir()
-            script = directory / "ensure service.py"
-            script.write_text(
-                "import json,sys\nfrom pathlib import Path\n"
-                "root=Path(sys.argv[sys.argv.index('--directory')+1])\n"
-                "(root/'started.tmp').write_text(json.dumps(sys.argv),encoding='utf-8')\n"
-                "(root/'started.tmp').replace(root/'started.json')\n",
-                encoding="utf-8")
-            server = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
-            port = server.server_port
-            server.server_close()
-            process = subprocess.Popen([
-                str(EXECUTABLE), "--python", sys.executable, "--script", str(script),
-                "--directory", str(directory) + "\\", "--port", str(port),
-            ], creationflags=subprocess.CREATE_NO_WINDOW)
+@unittest.skipUnless((BIN / "BBBMcpService.exe").is_file(), "原生服务待构建")
+class SupervisorTests(unittest.TestCase):
+    def test_enrollment_crash_recovery_and_stop(self):
+        import ctypes
+        import psutil
+        with tempfile.TemporaryDirectory() as temp, patch.object(mcp_service, "NATIVE_DIRECTORY", BIN):
+            with socket.socket() as reserve:
+                reserve.bind(("127.0.0.1", 0))
+                port = reserve.getsockname()[1]
+            url = f"http://127.0.0.1:{port}/mcp"
+            directory = Path(temp) / "service"
+            project = Path(temp) / "Game.uproject"
+            project.write_text("{}")
+            parent = None
             try:
-                report = directory / "started.json"
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(lambda _: mcp_service.ensure_service(project, port, directory=directory), range(2)))
+                first = results[0]["process_id"]
+                self.assertEqual(first, results[1]["process_id"])
+                child = psutil.Process(first)
+                self.assertEqual(Path(child.exe()), BIN / "BBBMcpService.exe")
+                parent = child.parent()
+                self.assertEqual(Path(parent.exe()), BIN / "BBBMcpSupervisor.exe")
+                self.assertIn(str(directory / "native.json"), parent.cmdline())
+                key = secrets.token_hex(24)
+                with McpSession(url, 5, client_key=key) as client:
+                    state = client.inspect_tasks()
+                    self.assertEqual(state["connection"], "offline")
+                child.terminate()
+                child.wait(5)
                 deadline = time.monotonic() + 8
-                while not report.exists() and time.monotonic() < deadline:
-                    if process.poll() is not None:
-                        self.fail("原生守护进程提前退出")
-                    time.sleep(0.05)
-                self.assertTrue(report.exists())
-                arguments = json.loads(report.read_text(encoding="utf-8"))
-                self.assertEqual(str(script), arguments[0])
-                self.assertEqual("--ensure", arguments[1])
-                self.assertEqual(str(directory) + "\\", arguments[3])
-                self.assertEqual(str(port), arguments[5])
+                while time.monotonic() < deadline:
+                    try:
+                        current = mcp_service.service_health(url)
+                    except OSError:
+                        time.sleep(0.1)
+                        continue
+                    if current["process_id"] != first:
+                        break
+                else:
+                    self.fail("SUPERVISOR_RESTART")
+                with McpSession(url, 5, client_key=key) as client:
+                    self.assertTrue(client._identity_recovered)
+                    self.assertEqual(client.inspect_tasks()["service"], "ready")
+                other = Path(temp) / "Other" / "Other.uproject"
+                other.parent.mkdir()
+                other.write_text("{}")
+                health = mcp_service.ensure_service(other, port, directory=directory)
+                self.assertEqual(current["process_id"], health["process_id"])
+                self.assertEqual(health["indexed"], {project_key(project):None,project_key(other):None})
+                kernel = ctypes.WinDLL("kernel32")
+                kernel.OpenEventW.restype = ctypes.c_void_p
+                signal = ctypes.c_void_p(kernel.OpenEventW(2, False, "Local\\BBBMcpStop_" + str(health["process_id"])))
+                self.assertTrue(signal)
+                try:
+                    self.assertTrue(kernel.SetEvent(signal))
+                finally:
+                    kernel.CloseHandle(signal)
+                self.assertEqual(parent.wait(5), 0)
             finally:
-                process.terminate()
-                process.wait(timeout=5)
+                if parent is not None and parent.is_running() and str(directory / "native.json") in parent.cmdline():
+                    children = parent.children()
+                    parent.terminate()
+                    parent.wait(5)
+                    for worker in children:
+                        if worker.is_running() and Path(worker.exe()) == BIN / "BBBMcpService.exe":
+                            worker.terminate()
+                            worker.wait(5)
 
 
 if __name__ == "__main__":

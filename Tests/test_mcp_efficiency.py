@@ -9,7 +9,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "Scripts"), str(Path(_
 from BBBMcpCapabilities import ArgumentValidationError, validate_arguments
 from MCP.mcp_result import McpBusinessError, McpExecutionError
 from MCP.mcp_response import response
-from MCP.mcp_task_gateway import UnrealBackend, TaskGateway
+from Tests.Reference.mcp_task_gateway import UnrealBackend, TaskGateway
 from test_mcp_task_gateway import fixtures, operation
 
 
@@ -25,7 +25,7 @@ class EfficiencyTests(unittest.TestCase):
         operations = [operation("write"), operation("write", asset=12)]
         with self.assertRaises(ArgumentValidationError) as caught:
             catalog.prepare(operations)
-        value = gateway._argument_failure({"name": "submit_batch", "arguments": {"operations": operations}}, caught.exception)
+        value = gateway._argument_failure({"name": "run", "arguments": {"operations": operations}}, caught.exception)
         self.assertEqual([need["path"] for need in value["needs"]], [
             "/operations/0/arguments/asset", "/operations/1/arguments/asset"])
         self.assertEqual(value["needs"][1]["schema"]["type"], "string")
@@ -70,7 +70,7 @@ class EfficiencyTests(unittest.TestCase):
 
     def test_operator_recovery_is_an_executable_call(self):
         value = response({"status": "rejected", "code": "OPERATOR_REQUIRED"})
-        self.assertEqual(value["next"]["tool"], "manage_operator")
+        self.assertEqual(value["next"]["tool"], "control")
         self.assertTrue(value["next"]["arguments"]["task"])
 
     def backend(self, blueprints=(), compile_failure=(), save_failure=()):

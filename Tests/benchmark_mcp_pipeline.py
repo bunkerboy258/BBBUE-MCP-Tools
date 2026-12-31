@@ -17,8 +17,9 @@ args = parser.parse_args()
 sys.path[:0] = [str(args.scripts_root), str(Path(__file__).resolve().parent)]
 from MCP.mcp_call import McpSession
 from MCP.mcp_result import McpBusinessError, McpExecutionError
-from MCP.mcp_service import make_service_server
-from MCP.mcp_task_gateway import TaskGateway, UnrealBackend
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from Tests.Reference.mcp_service import make_service_server
+from Tests.Reference.mcp_task_gateway import TaskGateway, UnrealBackend
 from test_mcp_task_gateway import fixtures, operation
 
 
@@ -84,7 +85,7 @@ def main():
         sample = trace[first:]
         rows.append({"task": label, "group": group, "seconds": time.perf_counter() - started,
             "requests": len(sample), "response_bytes": sum(row["bytes"] for row in sample),
-            "describe_requests": sum(row["tool"] == "describe_tool" for row in sample), "verified": True})
+            "describe_requests": sum(row["tool"] == "find" for row in sample), "verified": True})
 
     def submit(session, operations, **options):
         """/** @param session 客户端 @param operations 操作 @param options 配置 @return 完成或已核实失败的结果 */"""

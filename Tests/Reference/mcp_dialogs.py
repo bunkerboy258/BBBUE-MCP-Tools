@@ -145,7 +145,7 @@ def respond_dialog(row, dialog, button, request=None):
     state = inspect_dialog(row)
     current = state.get("dialog", {})
     if current.get("id") != dialog or button not in {item["id"] for item in current.get("buttons", [])}:
-        raise McpBusinessError({"status": "rejected", "code": "DIALOG_SNAPSHOT_CHANGED", "next": {"tool": "control_task", "arguments": {"action": "inspect_dialog"}}})
+        raise McpBusinessError({"status": "rejected", "code": "DIALOG_SNAPSHOT_CHANGED", "next": {"tool": "control", "arguments": {"action": "inspect_dialog"}}})
     if current["kind"] == "slate":
         return _exchange(row, {"action": "respond", "dialog": dialog, "button": button, "request": request or uuid.uuid4().hex})
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -155,4 +155,4 @@ def respond_dialog(row, dialog, button, request=None):
     user.GetDlgCtrlID.argtypes = [wintypes.HWND]
     if not user.PostMessageW(user.GetParent(int(button)), 0x111, user.GetDlgCtrlID(int(button)), int(button)):
         raise OSError("DIALOG_OPTION_DISPATCH_FAILED")
-    return {"status": "dispatched", "next": {"tool": "control_task", "arguments": {"action": "inspect_dialog"}}}
+    return {"status": "dispatched", "next": {"tool": "control", "arguments": {"action": "inspect_dialog"}}}

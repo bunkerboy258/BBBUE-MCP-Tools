@@ -5,7 +5,7 @@ import unittest
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
 
-from MCP.mcp_events import McpEventJournal
+from Tests.Reference.mcp_events import McpEventJournal
 
 
 class EventJournalTests(unittest.TestCase):
@@ -14,10 +14,10 @@ class EventJournalTests(unittest.TestCase):
     def test_ring_cursor_project_and_source_filters(self):
         journal = McpEventJournal(capacity=3)
         journal.append(project=r"E:\Private\Game", source="ai", task="蓝图整理", tool="blueprint.inspect", kind="start")
-        journal.append(project="a" * 16, source="system", task="", tool="inspect_tasks", kind="complete")
-        journal.append(project="a" * 16, source="panel", task="面板调度", tool="control_task", kind="complete")
-        journal.append(project="b" * 16, source="ai", task="测试", tool="submit_batch", kind="queued", batch="batch-1")
-        journal.append(project="c" * 16, source="ai", task="检查", tool="inspect_tasks", kind="complete")
+        journal.append(project="a" * 16, source="system", task="", tool="inspect", kind="complete")
+        journal.append(project="a" * 16, source="panel", task="面板调度", tool="control", kind="complete")
+        journal.append(project="b" * 16, source="ai", task="测试", tool="run", kind="queued", batch="batch-1")
+        journal.append(project="c" * 16, source="ai", task="检查", tool="inspect", kind="complete")
 
         current = journal.read(after=1, project="a" * 16)
         self.assertTrue(current["gap"])

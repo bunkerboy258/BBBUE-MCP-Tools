@@ -6,7 +6,7 @@ import unittest
 from test_mcp_task_gateway import fixtures, operation
 from BBBMcpCapabilities import write_scope, validate_arguments
 from MCP.mcp_asset_scope import conflicting_packages
-from MCP.mcp_jobs import JobConflict
+from Tests.Reference.mcp_jobs import JobConflict
 from MCP.mcp_result import McpBusinessError
 from MCP.mcp_task_gateway import public_tools
 
@@ -125,10 +125,10 @@ class AutomaticCoordinationTests(unittest.TestCase):
         """/** @return 新协议保留单一写入完成和恢复流程 */"""
         schema = {tool["name"]: tool["inputSchema"] for tool in public_tools()}
         with self.assertRaises(ValueError):
-            validate_arguments({"operations": [operation("read")], "completion": "review"}, schema["submit_batch"])
+            validate_arguments({"operations": [operation("read")], "completion": "review"}, schema["run"])
         with self.assertRaises(ValueError):
-            validate_arguments({"action": "resume", "confirmation": "old"}, schema["control_task"])
-        validate_arguments({"action": "close", "batch": "1234"}, schema["control_task"])
+            validate_arguments({"action": "resume", "confirmation": "old"}, schema["control"])
+        validate_arguments({"action": "close", "batch": "1234"}, schema["control"])
 
 
 if __name__ == "__main__":

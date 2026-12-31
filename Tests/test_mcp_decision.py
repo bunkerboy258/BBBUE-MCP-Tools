@@ -6,7 +6,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "Scripts"), str(Path(__file__).resolve().parent)]
 
 from test_mcp_task_gateway import fixtures, operation
-from MCP.mcp_decision import require_control
+from Tests.Reference.mcp_decision import require_control
 from MCP.mcp_result import McpBusinessError
 
 

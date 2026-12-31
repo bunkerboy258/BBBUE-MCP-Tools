@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '../../Binaries'),
-    [ValidateSet('BBBMcpSupervisor','BBBMcpService')]
+    [ValidateSet('BBBMcpSupervisor','BBBMcpSupervisorFixture','BBBMcpService','BBBMcpServiceFixture')]
     [string]$Target = 'BBBMcpSupervisor',
     [string]$TemporaryDirectory = 'E:\BBB_Evac\Saved\temp'
 )
@@ -43,23 +43,30 @@ $common = @('/nologo', '/O2', '/MT', '/W4', '/WX', '/utf-8',
 )
 try
 {
-    & $compiler @common /c (Join-Path $nativeRoot 'ThirdParty/yyjson/yyjson.c') ('/Fo' + (Join-Path $temporaryPath 'yyjson.obj'))
-    if ($LASTEXITCODE -ne 0)
-    {
-        throw 'MCP JSON 库构建失败'
-    }
     $link = @('/link', '/SUBSYSTEM:WINDOWS',
         ('/LIBPATH:' + (Join-Path $toolchain.FullName 'lib/x64')),
         ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib/' + $sdk.Name + '/ucrt/x64'))),
-        ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib/' + $sdk.Name + '/um/x64'))),
-        'ws2_32.lib')
-    if ($Target -eq 'BBBMcpService')
+        ('/LIBPATH:' + (Join-Path $sdkRoot ('Lib/' + $sdk.Name + '/um/x64'))))
+    $source = Join-Path $nativeRoot (($Target -replace 'Fixture$','') + '.cpp')
+    $objects = @()
+    if ($Target.EndsWith('Fixture'))
     {
+        $common += '/DBBB_MCP_FIXTURE'
+    }
+    if ($Target.StartsWith('BBBMcpService'))
+    {
+        $objects += Join-Path $temporaryPath 'yyjson.obj'
+        & $compiler @common /c (Join-Path $nativeRoot 'ThirdParty/yyjson/yyjson.c') ('/Fo' + $objects[0])
+        if ($LASTEXITCODE -ne 0)
+        {
+            throw 'MCP JSON 库构建失败'
+        }
+        $link += 'ws2_32.lib'
         $link += 'winsqlite3.lib'
         $link += 'bcrypt.lib'
     }
-    & $compiler @common /EHsc /std:c++17 (Join-Path $nativeRoot ($Target + '.cpp')) `
-        (Join-Path $temporaryPath 'yyjson.obj') ('/Fo' + (Join-Path $temporaryPath ($Target + '.obj'))) `
+    & $compiler @common /EHsc /std:c++17 $source `
+        @objects ('/Fo' + (Join-Path $temporaryPath ($Target + '.obj'))) `
         ('/Fe:' + (Join-Path $outputPath ($Target + '.exe'))) @link
     if ($LASTEXITCODE -ne 0)
     {

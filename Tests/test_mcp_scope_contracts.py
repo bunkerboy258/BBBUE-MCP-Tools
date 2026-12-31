@@ -15,7 +15,7 @@ from BBBMcpCapabilities import ArgumentValidationError, TOOL_DOMAINS, ToolCatalo
 from MCP.mcp_asset_scope import asset_targets, conflicting_packages
 from MCP.mcp_contracts import ScopeContractError, compile_contract, validate_scope_contract
 from MCP.mcp_service import CachedCatalog
-from MCP.mcp_task_gateway import TaskGateway, UnrealBackend, annotation_schema
+from Tests.Reference.mcp_task_gateway import TaskGateway, UnrealBackend, annotation_schema
 
 
 def source_contracts():
@@ -143,7 +143,7 @@ class ScopeContractTests(unittest.TestCase):
         gateway = object.__new__(TaskGateway)
         gateway.catalog = catalog
         gateway.tools = {}
-        parameters = {"name": "submit_batch", "arguments": {"operations": [{"tool": "fixture.edit", "arguments": {}}]}}
+        parameters = {"name": "run", "arguments": {"operations": [{"tool": "fixture.edit", "arguments": {}}]}}
         value = gateway._argument_failure(parameters, "/operations/0/tool: unknown tool")
         self.assertEqual(value["code"], "TOOL_SCOPE_INVALID")
         self.assertIsNone(value["next"])
@@ -158,7 +158,7 @@ class ScopeContractTests(unittest.TestCase):
 
     def test_world_scope_requires_a_saved_map(self):
         from Tests.test_mcp_task_gateway import fixtures
-        from MCP.mcp_jobs import JobConflict
+        from Tests.Reference.mcp_jobs import JobConflict
         backend, catalog, queue = fixtures()
         self.addCleanup(queue.close)
         contract = fixture({"kind": "world"})

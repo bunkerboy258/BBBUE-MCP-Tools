@@ -1,13 +1,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include <winsock2.h>
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
 #include <string>
-#include <vector>
-#include "ThirdParty/yyjson/yyjson.h"
+#include <algorithm>
 
 namespace
 {
@@ -21,20 +19,6 @@ namespace
             if (value && value != INVALID_HANDLE_VALUE)
             {
                 CloseHandle(value);
-            }
-        }
-    };
-
-    /** @return 自动释放的本地连接 */
-    struct Socket
-    {
-        SOCKET value = INVALID_SOCKET;
-
-        ~Socket()
-        {
-            if (value != INVALID_SOCKET)
-            {
-                closesocket(value);
             }
         }
     };
@@ -64,102 +48,6 @@ namespace
         }
         result.append(slashes * 2, L'\\');
         result.push_back(L'"');
-        return result;
-    }
-
-    /** @param port 服务端口 @return 服务身份和协议均有效 */
-    bool Healthy(unsigned short port)
-    {
-        Socket connection{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
-        if (connection.value == INVALID_SOCKET)
-        {
-            return false;
-        }
-        DWORD timeout = 2000;
-        if (setsockopt(connection.value, SOL_SOCKET, SO_RCVTIMEO,
-            reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == SOCKET_ERROR ||
-            setsockopt(connection.value, SOL_SOCKET, SO_SNDTIMEO,
-            reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == SOCKET_ERROR)
-        {
-            return false;
-        }
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(port);
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (connect(connection.value, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR)
-        {
-            return false;
-        }
-        std::string request = "GET /health HTTP/1.0\r\nHost: 127.0.0.1:" +
-            std::to_string(port) + "\r\nConnection: close\r\n\r\n";
-        size_t sent = 0;
-        while (sent < request.size())
-        {
-            int count = send(connection.value, request.data() + sent,
-                static_cast<int>(request.size() - sent), 0);
-            if (count <= 0)
-            {
-                return false;
-            }
-            sent += count;
-        }
-        std::string response;
-        response.reserve(1024);
-        char buffer[8192];
-        for (;;)
-        {
-            int count = recv(connection.value, buffer, sizeof(buffer), 0);
-            if (count < 0)
-            {
-                return false;
-            }
-            if (!count)
-            {
-                break;
-            }
-            response.append(buffer, static_cast<size_t>(count));
-            if (response.size() > 81920)
-            {
-                return false;
-            }
-        }
-        size_t separator = response.find("\r\n\r\n");
-        if (separator == std::string::npos || separator > 16384 ||
-            response.size() - separator - 4 > 65536 ||
-            (response.compare(0, 13, "HTTP/1.0 200 ") != 0 && response.compare(0, 13, "HTTP/1.1 200 ") != 0))
-        {
-            return false;
-        }
-        yyjson_doc* document = yyjson_read(response.data() + separator + 4, response.size() - separator - 4, 0);
-        yyjson_val* root = yyjson_doc_get_root(document);
-        yyjson_val* service = yyjson_obj_get(root, "service");
-        yyjson_val* protocol = yyjson_obj_get(root, "protocol");
-        bool valid = yyjson_is_obj(root) && yyjson_equals_str(service, "BBB-MCP") &&
-            yyjson_is_int(protocol) && yyjson_get_int(protocol) == 6;
-        yyjson_doc_free(document);
-        return valid;
-    }
-
-    /** @param python Python 程序 @param script 服务入口 @param directory 状态目录 @param port 端口 @return 启动检查的退出码 */
-    DWORD Ensure(const std::wstring& python, const std::wstring& script,
-        const std::wstring& directory, unsigned short port)
-    {
-        std::wstring command = Quote(python) + L" -B " + Quote(script) + L" --ensure --directory " +
-            Quote(directory) + L" --port " + std::to_wstring(port);
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION process{};
-        if (!CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE,
-            CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
-        {
-            return GetLastError();
-        }
-        Handle child{process.hProcess};
-        Handle thread{process.hThread};
-        WaitForSingleObject(child.value, INFINITE);
-        DWORD result = 1;
-        GetExitCodeProcess(child.value, &result);
         return result;
     }
 
@@ -196,54 +84,13 @@ namespace
 /** @return 当前用户的轻量独立服务守护进程退出码 */
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
-    std::vector<std::wstring> arguments(__wargv, __wargv + __argc);
-    std::wstring python;
-    std::wstring script;
-    std::wstring directory;
-    unsigned short port = 8000;
-    bool once = false;
-    for (size_t index = 1; index < arguments.size(); ++index)
+    if (__argc != 5 || wcscmp(__wargv[1], L"--manifest") || wcscmp(__wargv[3], L"--port"))
     {
-        const auto& key = arguments[index];
-        if (key == L"--once")
-        {
-            once = true;
-            continue;
-        }
-        if (++index >= arguments.size())
-        {
-            return 2;
-        }
-        const auto& value = arguments[index];
-        if (key == L"--python")
-        {
-            python = value;
-            continue;
-        }
-        if (key == L"--script")
-        {
-            script = value;
-            continue;
-        }
-        if (key == L"--directory")
-        {
-            directory = value;
-            continue;
-        }
-        if (key == L"--port")
-        {
-            wchar_t* end = nullptr;
-            unsigned long number = wcstoul(value.c_str(), &end, 10);
-            if (!end || *end || number == 0 || number > 65535)
-            {
-                return 2;
-            }
-            port = static_cast<unsigned short>(number);
-            continue;
-        }
         return 2;
     }
-    if (python.empty() || script.empty() || directory.empty())
+    wchar_t* end = nullptr;
+    auto port = wcstoul(__wargv[4], &end, 10);
+    if (!end || *end || port == 0 || port > 65535)
     {
         return 2;
     }
@@ -257,29 +104,56 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     {
         return 0;
     }
-    WSADATA sockets{};
-    if (WSAStartup(MAKEWORD(2, 2), &sockets) != 0)
+    std::wstring path(32768, L'\0');
+    auto size = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (!size || size >= path.size())
     {
         return 4;
     }
+    path.resize(path.find_last_of(L'\\') + 1);
+#ifdef BBB_MCP_FIXTURE
+    path += L"BBBMcpServiceFixture.exe";
+#else
+    path += L"BBBMcpService.exe";
+#endif
+    std::wstring command = Quote(path);
+    for (int i = 1; i < __argc; ++i)
+    {
+        command += L" " + Quote(__wargv[i]);
+    }
+    std::wstring state = __wargv[2];
+    auto directory = state.substr(0, state.find_last_of(L"\\/"));
+    DWORD delay = 250;
     for (;;)
     {
-        if (!Healthy(port))
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        auto launch = command;
+        auto started = GetTickCount64();
+        if (!CreateProcessW(path.c_str(), launch.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+            nullptr, nullptr, &startup, &process))
         {
-            if (once)
-            {
-                return 1;
-            }
-            DWORD result = Ensure(python, script, directory, port);
-            if (result)
-            {
-                LogFailure(directory, result);
-            }
+            LogFailure(directory, GetLastError());
+            return 4;
         }
-        if (once)
+        CloseHandle(process.hThread);
+        Handle child{process.hProcess};
+        DWORD result = 0;
+        if (WaitForSingleObject(child.value, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(child.value, &result))
+        {
+            return 5;
+        }
+        if (result == 0)
         {
             return 0;
         }
-        Sleep(3000);
+        LogFailure(directory, result);
+        if (result == 2 || result == 3 || result == 4)
+        {
+            return static_cast<int>(result);
+        }
+        delay = GetTickCount64() - started > 30000 ? 250 : std::min(15000UL, delay * 2);
+        Sleep(delay);
     }
 }

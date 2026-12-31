@@ -27,6 +27,7 @@ ALIASES = {
     "声音": ("sound", "audio"), "音频": ("audio",), "约束": ("constraints",),
     "数据表": ("data", "table"), "行名": ("row", "rows"), "曲线": ("curve", "curves"),
     "父类": ("parent",), "切换": ("set", "configure"),
+    "近战": ("melee",), "装备": ("equipment", "equip"),
 }
 
 HINTS = {
@@ -45,7 +46,7 @@ HINTS = {
     "config_settings_toolset.searchsettings": "config ini project settings 配置 项目设置",
     "geometry.append_box": "dynamic mesh procedural geometry boolean 程序化 几何 建模",
     "plugin_toolset.listenabledplugins": "plugin plugins enabled 插件 列表",
-    "data_table.list_rows": "data table list row names 数据表 行名",
+    "data_table.list_rows": "data table list row names 数据表 行名 所有行名 全部行名",
     "data_table.get_schema": "data table schema columns fields 数据表 字段 列",
     "data_table.get_rows": "data table rows values 数据表 行 数据",
     "external.data_table.get_rows_as_json": "data table rows values inspect 数据表 所有行 全部行",
@@ -65,7 +66,9 @@ HINTS = {
     "animation.run_pie_input_sequence": "reload input runtime",
     "blueprint.format_blueprint_graph": "graph formatter plugin layout optimize 整理 排版 布局",
     "blueprint.add_blueprint_comment_node": "node block annotate comment 区块 注释",
-    "blueprint.inspect_blueprint_graph": "logic geometry overview connections pins",
+    "blueprint.inspect_blueprint_graph": "logic geometry overview connections pins 连线 引脚 节点位置 动画蓝图逻辑",
+    "asset.save_asset": "save asset package 保存蓝图 保存资产",
+    "editor.configure_niagara_parameters": "configure set niagara parameters 设置 参数 特效",
     "object.get_properties": "material asset properties property value inspect",
     "editor.inspect_animation_notifies": "animation notify events timeline",
     "editor.inspect_animation_notify_properties": "animation notify properties fields",

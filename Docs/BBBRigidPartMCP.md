@@ -1,6 +1,6 @@
 # 骨骼部件刚性附着工具
 
-`Scripts/BBBRigidPartToolset.py` 由 Bootstrap 注册。通过 `find_tools` 搜索 `rigid`，使用 `describe_tool` 读取参数。
+`Scripts/BBBRigidPartToolset.py` 由 Bootstrap 注册。通过 `find` 搜索 `rigid`，使用 `find` 读取参数。
 
 ## 工具
 

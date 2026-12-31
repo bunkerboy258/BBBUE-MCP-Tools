@@ -22,9 +22,6 @@ class OperatorPool:
         self.work_source = None
         database = clients.database
         if database is not None:
-            database.execute("CREATE TABLE IF NOT EXISTS operators (owner TEXT PRIMARY KEY, payload TEXT)")
-            database.execute("CREATE TABLE IF NOT EXISTS operator_pauses (target TEXT PRIMARY KEY, payload TEXT)")
-            database.execute("CREATE TABLE IF NOT EXISTS operator_audit (sequence INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT)")
             for owner, payload in database.execute("SELECT owner,payload FROM operators"):
                 self.rows[owner] = json.loads(payload)
             for target, payload in database.execute("SELECT target,payload FROM operator_pauses"):
@@ -88,9 +85,9 @@ class OperatorPool:
                     raise McpBusinessError({"status": "rejected", "code": "OPERATOR_TASK_INVALID", "hint": "task 使用单行 1 至 20 字符", "next": None})
             if row is not None and row.get("ended"):
                 pending = next((job for job in jobs if self.owner(job["owner"]) == target and job.get("status") == "recovering"), None)
-                continuation = {"tool": "inspect_tasks", "arguments": {"wait_seconds": 30}}
+                continuation = {"tool": "inspect", "arguments": {"wait_seconds": 30}}
                 if pending is not None:
-                    continuation = {"tool": "control_task", "arguments": {"action": "recover", "batch": pending["id"]}}
+                    continuation = {"tool": "control", "arguments": {"action": "recover", "batch": pending["id"]}}
                 raise McpBusinessError({"status": "rejected", "code": "OPERATOR_DRAINING",
                     "hint": "原会话可接续所属批次恢复；资产交接完成后重新登记", "next": continuation})
             if row is None:
@@ -151,7 +148,7 @@ class OperatorPool:
         with self.lock:
             row = self.rows.get(self.owner(client))
             if row is None or row.get("ended"):
-                raise McpBusinessError({"status": "rejected", "code": "OPERATOR_REQUIRED", "hint": "先调用 manage_operator 登记单行任务，默认等级 2", "next": None})
+                raise McpBusinessError({"status": "rejected", "code": "OPERATOR_REQUIRED", "hint": "先调用 control(action=join) 登记单行任务，默认等级 2", "next": None})
             if level is not None and row["level"] != level:
                 raise McpBusinessError({"status": "rejected", "code": "OPERATOR_LEVEL_REQUIRED", "required_level": level, "next": None})
             return copy.deepcopy(row)

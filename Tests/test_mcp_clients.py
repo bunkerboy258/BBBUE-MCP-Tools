@@ -8,13 +8,13 @@ from unittest.mock import patch
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
-from MCP.mcp_clients import ClientRegistry
+from Tests.Reference.mcp_clients import ClientRegistry
 from MCP.mcp_result import McpBusinessError
 from MCP.mcp_call import McpSession
-from MCP.mcp_task_gateway import TaskGateway
-from MCP.mcp_service import make_service_server
+from Tests.Reference.mcp_task_gateway import TaskGateway
+from Tests.Reference.mcp_service import make_service_server
 from types import SimpleNamespace
-from MCP.mcp_jobs import JobQueue
+from Tests.Reference.mcp_jobs import JobQueue
 from Tests.test_mcp_task_gateway import fixtures, operation
 
 
@@ -74,7 +74,7 @@ class ClientTests(unittest.TestCase):
                     """/** @param args\t请求地址 @param kwargs\t请求内容 @return 丢失一次真实响应 */"""
                     response = original(*args, **kwargs)
                     body = kwargs.get("json", {})
-                    if body.get("params", {}).get("name") == "submit_batch" and not lost[0]:
+                    if body.get("params", {}).get("name") == "run" and not lost[0]:
                         response.content
                         response.close()
                         lost[0] = True
@@ -85,7 +85,7 @@ class ClientTests(unittest.TestCase):
                     value = session.submit_batch([operation("read")])
                 self.assertEqual(value["status"], "completed")
                 self.assertEqual(backend.calls, [("read", {})])
-                self.assertEqual(len(gateway.jobs.editor.jobs), 1)
+                self.assertEqual(len(gateway.jobs.jobs), 1)
         finally:
             gateway.jobs.close()
             server.shutdown()

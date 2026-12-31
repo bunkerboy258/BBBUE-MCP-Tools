@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
-from MCP.mcp_clients import ClientRegistry
+from Tests.Reference.mcp_clients import ClientRegistry
 from MCP.mcp_host_registry import process_identity, terminate_process
 from MCP.mcp_result import McpBusinessError
-from MCP.mcp_task_gateway import UnrealBackend
+from Tests.Reference.mcp_task_gateway import UnrealBackend
 from test_mcp_task_gateway import fixtures, operation
 
 

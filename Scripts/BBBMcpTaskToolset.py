@@ -115,7 +115,19 @@ class BBBMcpTaskToolset(unreal.ToolsetDefinition):
         """
         import BBBAssetMoveRecovery
         import importlib
-        return json.dumps(importlib.reload(BBBAssetMoveRecovery).resume(json.loads(report_json)), ensure_ascii=False)
+        recovery = importlib.reload(BBBAssetMoveRecovery)
+        report = json.loads(report_json)
+        renamed = {row["source"] for row in report["object_results"] if row["renamed"]}
+        selected = [item for item in report["assets"] if item["source"] in renamed]
+        if selected:
+            maintenance = recovery.maintenance
+            scope = set(report["referencer_packages"])
+            scope.update(item[key] for item in selected for key in ("source", "destination"))
+            if not scope.intersection(maintenance._move_dirty_packages()):
+                proof = json.loads(maintenance._verify_asset_moves_json(json.dumps(selected)))
+                if proof.get("success") is True and proof.get("asset_count") == len(selected):
+                    return json.dumps({"success": True, "verification": proof, "read_only": True})
+        return json.dumps(recovery.resume(report), ensure_ascii=False)
 
     @mcp_tool
     @staticmethod
@@ -172,6 +184,7 @@ class BBBMcpTaskToolset(unreal.ToolsetDefinition):
         return json.dumps({
             "process_id": os.getpid(),
             "source_version": __import__("BBBMcpBootstrap")._loaded_source_version,
+            "disk_version": __import__("MCP.mcp_source_version", fromlist=["source_version"]).source_version(),
             "unavailable_native": __import__("BBBMcpBootstrap")._unavailable_native,
             "host_role": "editor",
             "saved_directory": os.path.realpath(unreal.Paths.project_saved_dir()),

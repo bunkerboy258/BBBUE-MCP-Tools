@@ -10,8 +10,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Scripts"), str(Path(__file__).parent)]
 from MCP.mcp_result import McpBusinessError
-from MCP.mcp_task_gateway import UnrealBackend
-from MCP.mcp_service import ProjectRuntime
+from Tests.Reference.mcp_task_gateway import UnrealBackend
+from Tests.Reference.mcp_service import ProjectRuntime
 from test_mcp_task_gateway import fixtures, operation
 
 
@@ -165,7 +165,8 @@ class ShutdownGatewayTests(unittest.TestCase):
         runtime.progress_revision = 0
         runtime._inspect_dialog = lambda: {"status": "offline"}
         runtime.backend = None
-        runtime.gateway = SimpleNamespace(jobs=SimpleNamespace(editor=editor, inspect=lambda *args: {"revision": 0, "host": {}}))
+        editor.inspect = lambda *args: {"revision": 0, "host": {}}
+        runtime.gateway = SimpleNamespace(jobs=editor)
         runtime.state = "offline"
         runtime.identity = (42, "created")
         runtime.registry = SimpleNamespace(public=lambda: [], revision=0)
@@ -174,7 +175,7 @@ class ShutdownGatewayTests(unittest.TestCase):
         runtime.view_signature = None
         runtime.view_revision = 0
         for current, expected in [(None, "exited"), ({"created": "created"}, "exit_pending"), ({"created": "reused"}, "exited")]:
-            with patch("MCP.mcp_service.process_identity", return_value=current):
+            with patch("Tests.Reference.mcp_service.process_identity", return_value=current):
                 self.assertEqual(runtime.inspect("client")["shutdown"]["status"], expected)
 
     def test_shutdown_discovery_returns_direct_public_call(self):
@@ -182,7 +183,7 @@ class ShutdownGatewayTests(unittest.TestCase):
         from test_mcp_discovery import fixture_catalog
         catalog = fixture_catalog()
         for query in ("关闭编辑器", "shutdown_host", "quit editor"):
-            self.assertEqual(catalog.find(query)[0]["call"], {"tool": "control_task", "arguments": {"action": "shutdown_host"}})
+            self.assertEqual(catalog.find(query)[0]["call"], {"tool": "control", "arguments": {"action": "shutdown_host"}})
 
 
 if __name__ == "__main__":

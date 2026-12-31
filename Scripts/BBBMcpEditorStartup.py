@@ -19,18 +19,20 @@ from MCP.mcp_source_version import install_source_loader
 
 install_source_loader()
 
-from MCP.mcp_host_registry import publish_host, write_host
+from MCP.mcp_host_registry import publish_host, write_host, project_key, HostRegistry
 
 
 _startup = None
 _single_editor_mutex = None
+_pending_tick = None
+_next_attempt = 0.0
 
 
 def _acquire_single_editor_mutex(project_file):
     """/** @param project_file 项目文件 @return 项目级单编辑器互斥句柄，已被其他实例持有时返回 None */"""
     if os.name != "nt":
         return True
-    normalized = Path(project_file).name.lower()
+    normalized = os.path.normcase(str(Path(project_file).resolve()))
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
@@ -39,7 +41,7 @@ def _acquire_single_editor_mutex(project_file):
     kernel32.CloseHandle.restype = wintypes.BOOL
     handle = kernel32.CreateMutexW(None, False, "Local\\BBBMcpSingleEditor_" + digest)
     if not handle:
-        return None
+        raise ctypes.WinError(ctypes.get_last_error())
     if ctypes.get_last_error() == 183:
         kernel32.CloseHandle(handle)
         return None
@@ -86,12 +88,15 @@ def _heartbeat(state):
             try:
                 with opener.open(state["endpoint"].replace("/mcp", "/health"), timeout=2) as response:
                     health = json.load(response)
-                if health.get("service") != "BBB-MCP" or health.get("protocol") != 6:
+                if health.get("service") != "BBB-MCP" or health.get("protocol") != 7:
                     raise RuntimeError("SERVICE_HANDOVER_REQUIRED")
+                registration = state["registration"]
+                if health.get("indexed", {}).get(project_key(registration["project_file"])) != HostRegistry.host_id(registration):
+                    raise RuntimeError("HOST_INDEX_REQUIRED")
             except Exception:
                 command = [state["python"], "-B", str(Path(__file__).parent / "MCP/mcp_service.py"),
-                           "--ensure", "--project-file", state["registration"]["project_file"], "--port", str(state["port"])]
-                result = subprocess.run(command, capture_output=True, timeout=25, creationflags=subprocess.CREATE_NO_WINDOW)
+                           "--ensure", "--refresh", "--project-file", state["registration"]["project_file"], "--port", str(state["port"])]
+                result = subprocess.run(command, capture_output=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
                 if result.returncode:
                     raise RuntimeError("SERVICE_START_FAILED")
             state["status"] = "registered"
@@ -118,6 +123,22 @@ def _report_state(delta):
     unreal.log(message)
 
 
+def _retry_registration(delta):
+    """/** @param delta 帧间隔 @return 原登记进程退出后由主线程重试接入 */"""
+    global _pending_tick, _next_attempt
+    now = time.monotonic()
+    if now < _next_attempt:
+        return
+    _next_attempt = now + 3
+    try:
+        if start_editor_mcp()["status"] == "waiting":
+            return
+    except Exception as error:
+        unreal.log_error("[BBBMcpEditorStartup]接入失败 " + str(error))
+    unreal.unregister_slate_post_tick_callback(_pending_tick)
+    _pending_tick = None
+
+
 def start_editor_mcp():
     """
     /**
@@ -125,15 +146,16 @@ def start_editor_mcp():
      * @return 当前接入状态 测试宿主由所属调度登记
      */
     """
-    global _startup, _single_editor_mutex
+    global _startup, _single_editor_mutex, _pending_tick, _next_attempt
     command = unreal.SystemLibrary.get_command_line()
-    if _argument(command, "run", None) is not None:
+    if _argument(command, "run", None) is not None or re.search(r'(?:^|\s)-(?:game|server)(?:\s|$)', command, re.I):
         return {"status": "skipped"}
     if _startup is not None:
         return {"status": _startup["status"], "endpoint": _startup["endpoint"]}
     from BBBMcpBootstrap import register_mcp_toolsets
 
-    register_mcp_toolsets()
+    if _pending_tick is None:
+        register_mcp_toolsets()
     if not hasattr(unreal, "BBBMcpEditorStartupLibrary"):
         raise RuntimeError("MCP_STARTUP_NATIVE_LIBRARY_REQUIRED")
     identity = json.loads(unreal.BBBMcpEditorStartupLibrary.inspect_private_backend())
@@ -145,12 +167,17 @@ def start_editor_mcp():
     editor = Path(identity["editor_path"]).resolve()
     if not project_file.is_file() or project_file.suffix.lower() != ".uproject" or not editor.is_file() or editor.name != "UnrealEditor.exe":
         raise RuntimeError("MCP_STARTUP_PROJECT_IDENTITY")
-    mutex = _acquire_single_editor_mutex(project_file)
+    mutex = _single_editor_mutex or _acquire_single_editor_mutex(project_file)
     if mutex is None:
-        unreal.log_error("[BBBMcpEditorStartup] 拒绝多开：项目已有运行中的共享编辑器宿主，严禁拉起复数编辑器 PID {}".format(os.getpid()))
         if _is_automated_editor_launch(command):
+            unreal.log_error("[BBBMcpEditorStartup] 项目已有共享宿主，重复启动退出 PID {}".format(os.getpid()))
             unreal.SystemLibrary.quit_editor()
-        return {"status": "rejected", "code": "DUPLICATE_EDITOR_FORBIDDEN"}
+            return {"status": "rejected", "code": "DUPLICATE_EDITOR_FORBIDDEN"}
+        if _pending_tick is None:
+            unreal.log_warning("[BBBMcpEditorStartup] 等待原宿主退出 PID {}".format(os.getpid()))
+            _next_attempt = time.monotonic() + 3
+            _pending_tick = unreal.register_slate_post_tick_callback(_retry_registration)
+        return {"status": "waiting", "code": "HOST_HANDOVER_PENDING"}
     _single_editor_mutex = mutex
     port = int(_argument(command, "BBBMcpServicePort", "8000"))
     if not 1 <= port <= 65535:

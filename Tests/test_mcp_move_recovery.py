@@ -10,8 +10,8 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "Scripts"), str(Path(__file__).resolve().parent)]
 from MCP.mcp_result import McpBusinessError, McpExecutionError
 from MCP.mcp_response import response
-from MCP.mcp_jobs import JobQueue
-from MCP.mcp_task_gateway import TaskGateway, UnrealBackend
+from Tests.Reference.mcp_jobs import JobQueue
+from Tests.Reference.mcp_task_gateway import TaskGateway, UnrealBackend
 from test_mcp_task_gateway import fixtures, operation
 import test_asset_move_persistence as persistence_tests
 
@@ -106,7 +106,7 @@ class MoveRecoveryTests(unittest.TestCase):
         self.queue.clients.operators.manage(self.owner, action="finish")
         with self.assertRaises(McpBusinessError) as caught:
             self.queue.clients.operators.manage(self.owner, task="继续迁移", level=0)
-        self.assertEqual(caught.exception.value["next"], {"tool": "control_task", "arguments": {"action": "recover", "batch": batch}})
+        self.assertEqual(caught.exception.value["next"], {"tool": "control", "arguments": {"action": "recover", "batch": batch}})
         self.assertEqual(self.queue.clients.operators.level(self.owner), 2)
         with self.assertRaises(McpBusinessError):
             self.queue.control(self.other, "recover", batch)
