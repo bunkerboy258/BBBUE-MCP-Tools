@@ -155,6 +155,8 @@
 4. `probe_pie_character_animation_runtime`，读取主动画层、链接层、状态机、播放器时间和权重。
 5. `EditorToolset.EditorAppToolset.StopPIE`。
 
+`frames.jsonl` 中 `<骨名>_q` 是相对父骨的 XYZW 旋转。`action` 记录当前上身蒙太奇、实例权重 `weight`、同槽未归一化总权重 `upperWeightSum`、姿势网格权重 `grid`、身体权重、持枪曲线（含左右手覆盖、`ActionGrip`、`ActionHeight`）、右手直接挂接的角色自有可见骨骼网格数 `stowMeshes`、装备代次、弹量、逻辑隐藏 `hidden`、网格可见 `visible`、左手握点距离和枪口方向。手部目标无效时不输出 `gripError`。采样时机为角色最终骨骼回调，武器网格更新可能晚一帧。
+
 `animation.record_pie_biomechanics` 在 PIE 中观察本地玩家最终骨骼。输入序列前使用 action=start 指定新的 session 目录名和 duration 游戏秒数，期间可用 status 核对进度，结束时用 stop 分析并在 StopPIE 前回读。结果位于 Saved/temp 下本次 session 的 frames.jsonl 和 summary.json。逐帧记录片段、相位、时刻及相对角色原点的世界轴骨骼坐标，单位厘米。platform_cm 默认 0，设为 200 至 5000 时将角色置于 PIE 临时平台，随 PIE 销毁。platform_size_cm 指定正方形平台边长，默认 360 厘米，平地对照可增大到 8000 厘米。只在专用测试地图且有足够净空时使用。分析完清理本次目录。
 
 对照 UE5.8 Lyra 原版修复斜向停步时，可调用 `Game.Scripts.BBBAnimationMigrationToolset.BBBAnimationMigrationToolset.restore_lyra_stop_pose`，参数是目标 Base 动画蓝图路径。工具只在上一轮新增的四节点方向扭曲链及停步角度捕获链完整时执行：恢复 SequenceEvaluator→LayeredBoneBlend→Root，删除 `StopLocomotionAngle`，编译并保存。结构不符会报警并拒绝删除。
@@ -266,7 +268,7 @@ IK 重建通过网格查询真实父骨名，使用 FK 脚组件变换相对于�
 - `submit_character_diagnostic_inputs` 只在 PIE 向本地角色正式输入入口提交固定诊断包 请求为含 `name` 与三维 `value` 的数组 `Camera` 使用三轴冲量 `Unequip` 使用零向量 `AimFact` 使用 X 作为瞄准标记 `AimImpulseFact` 使用 X 腰射冲量 Y 瞄准冲量 Z 回零速度 多项在同一回调提交 可检查槽位覆盖与权威事实包读取 已由原生端限制到 PIE 游戏线程
 - 持枪运行探针额外返回逐帧样本与相机 Actor 实际角度 可对照武器开火序号检查响应时序及回零曲线 不读取相机私有状态 动画图仅读取独立的 `HipFire` `AimFire` 与 `Airborne` 表现字段 不再读取整份冲量配置
 
-- `sample_weapon_handling_runtime` 的 `start` 与 `status` 记录角色角度冲击 动画层跟随速度 后震权重 世界手部位置 武器开火序号和镜头角度 `equip` 只在 PIE 中创建现有装备注入调试演员 不保存关卡
+- `sample_weapon_handling_runtime` 的 `start` 与 `status` 记录角色角度冲击 动画层跟随速度 后震权重 世界手部位置 武器开火序号和镜头角度 `equip` 通过本地控制器按型号提交获得、移动或选择输入。`add_submitted` 只表示添加请求已提交。推进游戏帧后核实实际主手，必要时再调用一次选择已有装备。需要目录中已登记的装备，不保存关卡。
 - 从角色主动画实例读取 aimOffsetAlpha aimOffsetPitch aimOffsetYaw 及 weaponReady fireIntent disableAimCurve disableLeftHandCurve。按 sampleColumns 解析。poseAimPitch 与 poseAimYaw 单独记录后坐力与摇摆。移动骨骼探针的 presentation 同样记录主实例举枪驱动与瞄准偏移。手持组件可能隐藏或复用 组件仍存在不代表仍在显示。
 
 - `render_asset_thumbnails` 请求项可设置 `diagnostic_only=true` 只输出网格 PNG 不导入纹理 不修改资产 `yaw` 用于选择辨认模型所需角度 诊断图片验收后删除

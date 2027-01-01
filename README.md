@@ -2,6 +2,8 @@
 
 UE 5.9 · 本机 MCP v7 · [调用](#调用) · [启动](#启动与更新) · [协议](Docs/UnrealMcpCanonical.md)
 
+2027-01-01 [蒙太奇制作](Docs/BBBAnimationGraphMCP.md) 支持分别指定淡出触发时刻和混合时长。[PIE 骨骼采样](Docs/BBBAnimationMigrationMCP.md) 增加上肢局部旋转、动作权重、握点与显隐记录，装备采样通过玩家物品输入补充缺少的装备。`sequence` 可更新同骨架预览网格。15 项定向测试通过，UE 5.9 已核对 12 条人物蒙太奇、两条手姿预览和 54 个包的依赖，并完成 PIE 中断采样。
+
 2027-01-01 [八向跳跃制作](Docs/BBBAnimationGraphMCP.md) 和 [PIE 骨骼采样](Docs/BBBAnimationMigrationMCP.md) 支持按事件对齐斜向骨轨、起跳入口和长落差衔接。UE 5.9 已回读 68 条跳跃片段，两套持枪运动集各 68 组。最终 7 组 PIE 采样 5698 帧，32 次斜跳方向均正确，离地期间无关节旋转超限。仍有脚速、地面滑步和接触报警。
 
 2027-01-01 [跳跃动画制作](Docs/BBBAnimationGraphMCP.md) 支持空中姿势局部构图 支撑与骨盆曲线 起跳入口计算和动态坠落烘焙。已在 UE 5.9 回读 42 条动作曲线 3 套运动集与主图编译状态。未执行 PIE。

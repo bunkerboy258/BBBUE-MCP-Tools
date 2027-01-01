@@ -290,6 +290,9 @@ def _motion_sequence(seq, row):
     source = _load(row.get('source', seq.get_path_name()), unreal.AnimSequence)
     if seq.get_skeleton() != source.get_skeleton():
         raise RuntimeError('原片与目标骨架不同')
+    preview = _load(row['preview_mesh'], unreal.SkeletalMesh) if row.get('preview_mesh') else None
+    if preview and preview.get_editor_property('skeleton') != seq.get_skeleton():
+        raise RuntimeError('预览网格与序列骨架不同')
     curves = row.get('curves', {})
     if any(not name or len(samples) < 2 or not all(math.isfinite(v) for v in samples)
            for name, samples in curves.items()):
@@ -316,6 +319,8 @@ def _motion_sequence(seq, row):
         seq.set_editor_properties({'ref_pose_seq': base, 'ref_frame_index': 0,
                                    'ref_pose_type': unreal.AdditiveBasePoseType.ABPT_ANIM_FRAME,
                                    'additive_anim_type': kind})
+    if preview:
+        seq.set_preview_skeletal_mesh(preview)
     if row.get('compression'):
         seq.set_editor_property('curve_compression_settings', _load(row['compression'], unreal.AnimCurveCompressionSettings))
     ctrl = seq.controller
@@ -390,6 +395,9 @@ def _motion_montage(obj, row):
         ends.append(b[0])
         rates.append((b[0] - a[0]) / (b[1] - a[1]))
     length = anchors[-1][1]
+    trigger = float(row.get('out_trigger', 0.0))
+    if not 0.0 <= trigger <= min(length, float(row.get('out', 0.08))):
+        raise RuntimeError('退出触发时间必须位于淡出区间内')
     tracks = list(A.get_animation_notify_track_names(obj))
     retain = []
     for name, timings in row.get('retain', {}).items():
@@ -417,7 +425,7 @@ def _motion_montage(obj, row):
         obj, [seq]*len(starts), starts, ends, rates, -1, float(row.get('in', 0.1)), float(row.get('out', 0.08))))
     if not result.get('success') or abs(obj.get_play_length()-length) > 0.0001:
         raise RuntimeError('动作时间轴写入失败 ' + str(result))
-    obj.set_editor_property('blend_out_trigger_time', 0.0)
+    obj.set_editor_property('blend_out_trigger_time', trigger)
     wanted = set(row.get('retain', {})) | {a[0] for a in additions}
     for name in tracks:
         if str(name) not in wanted and str(name) != '1':
